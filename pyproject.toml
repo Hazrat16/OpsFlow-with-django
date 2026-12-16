@@ -1,0 +1,27 @@
+[project]
+name = "opsflow"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+# Repo lives on NTFS; uv's cache is on ext4. Hardlinks can't cross filesystems.
+link-mode = "copy"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+
+[tool.ruff.lint]
+# E/F: pyflakes+pycodestyle, I: import sorting, B: bugbear (catches mutable defaults!),
+# UP: modern syntax, SIM: simplifications, DJ: Django-specific (used from Phase 2)
+select = ["E", "F", "I", "B", "UP", "SIM", "DJ"]
+
+[tool.pytest.ini_options]
+testpaths = ["learning", "tests"]
