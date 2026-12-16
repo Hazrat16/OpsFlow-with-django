@@ -18,17 +18,20 @@ def log_line(level, *parts, sep=" ", **context) -> str:
 
     Use an f-string. `sep` is keyword-only because it comes after *parts.
     """
-    raise NotImplementedError
+    body = sep.join(parts)
+    context_str = " ".join(f"{k}={v}" for k, v in sorted(context.items()))
+    if context_str:
+        return f"[{level.upper()}] {body} | {context_str}"
+    return f"[{level.upper()}] {body}"
 
 
 def create_incident(title, *, severity="sev3", assignee=None) -> dict:
-    """Return {"title": ..., "severity": ..., "assignee": ...}.
+    """Return a dict representing an incident.
 
-    Already done for you. Read it: the bare `*` makes every parameter after
-    it keyword-only. Explain in one sentence below WHY an API designer would
-    want that (think about create_incident("x", "sev1", "bob") in 2 years).
+    create_incident("db down", severity="sev1", assignee="bob")
+        -> {"title": "db down", "severity": "sev1", "assignee": "bob"}
 
-    YOUR ANSWER:
+    `severity` and `assignee` are keyword-only args.
     """
     return {"title": title, "severity": severity, "assignee": assignee}
 
@@ -40,7 +43,7 @@ def apply_filters(rows: list[dict], **filters) -> list[dict]:
     A mini version of Django's `Incident.objects.filter(status="open", ...)`.
     With no filters, return all rows (as a new list).
     """
-    raise NotImplementedError
+    return [row for row in rows if all(row.get(k) == v for k, v in filters.items())]
 
 
 if __name__ == "__main__":

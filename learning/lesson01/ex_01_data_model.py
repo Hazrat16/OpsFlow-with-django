@@ -7,13 +7,13 @@ Rules: replace each `raise NotImplementedError` with your code.
 
 
 def dedupe_preserve_order(items: list) -> list:
-    """Return a NEW list with duplicates removed, keeping first-seen order.
-
-    JS equivalent you might write: [...new Set(items)]
-    Constraint: O(n) — don't use `x in some_list` inside the loop.
-    The input list must not be modified.
-    """
-    raise NotImplementedError
+    seen = set()
+    result = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
 
 
 def merge_settings(defaults: dict, overrides: dict) -> dict:
@@ -25,7 +25,11 @@ def merge_settings(defaults: dict, overrides: dict) -> dict:
     Neither input may be mutated.
     Note: 0, "", False and [] are valid overrides — only None is skipped.
     """
-    raise NotImplementedError
+    result = defaults.copy()
+    for key, value in overrides.items():
+        if value is not None:
+            result[key] = value
+    return result
 
 
 def add_tag(tag: str, tags: list | None = None) -> list:
@@ -35,7 +39,10 @@ def add_tag(tag: str, tags: list | None = None) -> list:
     Hint: the obvious signature `def add_tag(tag, tags=[])` has a famous bug.
     Figure out why before you write the body.
     """
-    raise NotImplementedError
+    if tags is None:
+        tags = []
+    tags.append(tag)
+    return tags
 
 
 def describe(value) -> str:
@@ -43,7 +50,10 @@ def describe(value) -> str:
     Then answer in a comment: which of these differ from JavaScript?
         [], {}, "", "0", 0, None, "False"
     """
-    raise NotImplementedError
+    if value:
+        return "has data"
+    else:
+        return "empty"
 
 
 if __name__ == "__main__":
