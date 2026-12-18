@@ -24,7 +24,8 @@ alert webhooks with dedup keys, SMS/phone/Slack notifications, SSO, billing.
 
 | Topic | Decision |
 |---|---|
-| Layout | `config/` = project package; feature apps in `apps/<name>/` |
+| Repo | Monorepo: `backend/` (Django) and `frontend/` (Next.js, from F0). Compose at the root runs the shared infrastructure |
+| Layout | `backend/config/` = project package; feature apps in `backend/apps/<name>/` |
 | Settings | One `settings.py`, all environment-specific values from env vars (`django-environ`) |
 | Database | PostgreSQL 18. Shared database, shared schema; every tenant-owned table has an `organization` FK |
 | Primary keys | UUID (`uuid4`) on all domain models, so IDs in URLs can't be enumerated. Trade-off: bigger indexes than integers, fine at this scale |
@@ -39,7 +40,7 @@ alert webhooks with dedup keys, SMS/phone/Slack notifications, SSO, billing.
 
 ### Per-app file layout (convention, not a framework)
 ```
-apps/incidents/
+backend/apps/incidents/
 ├── models.py        # schema + constraints, no business workflows
 ├── services.py      # write operations / workflows (transactions live here)
 ├── selectors.py     # only if read queries get complex (don't create it early)
@@ -163,7 +164,7 @@ Lesson 1 done. Further Python is taught when it first appears in Django code.
 ### Phase 4 — Authentication, multi-tenancy, RBAC
 | Step | Build | Concepts | DoD |
 |---|---|---|---|
-| 4.1 | Register, JWT obtain/refresh/logout, `/me` | simplejwt, token rotation + blacklist, password validators | auth tests incl. expired / blacklisted tokens |
+| 4.1 | Register, JWT obtain/refresh/logout, `/me` | simplejwt, token rotation + blacklist, password validators, BFF token storage (§6) | auth tests incl. expired / blacklisted tokens |
 | 4.2 | Org create (creator becomes owner) + org-scoped URL routing | nested routes, `transaction.atomic` | creator membership created atomically |
 | 4.3 | Tenant scoping: a base ViewSet that resolves `{org}` → membership | `get_queryset`, `initial()`, `request` attributes | **cross-tenant tests: every endpoint returns 404 for another org's data** |
 | 4.4 | RBAC permission classes | `BasePermission`, `has_permission` vs `has_object_permission` | permission matrix tested with a parametrised test |
@@ -193,7 +194,7 @@ Lesson 1 done. Further Python is taught when it first appears in Django code.
 | Step | Build | Concepts | DoD |
 |---|---|---|---|
 | 7.1 | ASGI app, Channels, Redis channel layer | ASGI vs WSGI, consumers, groups | — |
-| 7.2 | JWT auth for WebSockets + org membership check on connect | WS middleware | unauthenticated / non-member connections rejected |
+| 7.2 | WebSocket auth: short-lived single-use ticket from REST + org membership check on connect | WS middleware | unauthenticated / non-member / reused-ticket connections rejected |
 | 7.3 | Broadcast incident events to `org_<id>` after commit | `on_commit` + `async_to_sync(group_send)` | `WebsocketCommunicator` tests |
 
 ### Phase 8 — Production readiness
@@ -208,7 +209,39 @@ Lesson 1 done. Further Python is taught when it first appears in Django code.
 
 ---
 
-## 6. Working agreement
+## 6. Frontend track (Next.js + TypeScript + Tailwind)
+
+The frontend starts once there is a stable, typed API to build on. Before that
+it would be built against an API that is still changing. Each milestone starts
+when its backend phase is done.
+
+| Milestone | Starts after | Build |
+|---|---|---|
+| F0 | Phase 3.5 (OpenAPI schema) | Next.js App Router scaffold, Tailwind, types generated from `/api/schema/` with `openapi-typescript`, a typed fetch client |
+| F1 | Phase 4 | Login / register / accept invite, org switcher, route protection |
+| F2 | Phase 5 | Incident list (filters, pagination), incident detail + timeline + comments, ack/resolve/assign actions, services pages, analytics dashboard |
+| F3 | Phase 6 | Schedules (who is on call now), escalation policy editor, notification inbox |
+| F4 | Phase 7 | Live updates over WebSocket: incident list and timeline update without reloading |
+| F5 | Phase 8 | Frontend CI (lint, typecheck, Playwright smoke test), deployment |
+
+### Decisions that affect the backend
+- **Where the browser keeps tokens (decided in Phase 4.1).** JWTs in `localStorage`
+  can be stolen by any XSS. Plan: Next.js acts as a backend-for-frontend (BFF).
+  Its server-side route handlers call Django and keep the tokens in `httpOnly`,
+  `Secure`, `SameSite=Lax` cookies, so browser JavaScript never sees a JWT. Django
+  stays a plain bearer-token API, which other clients (mobile, CLI) can also use.
+- **CORS.** With the BFF, the browser talks only to Next.js, which talks to Django
+  server-to-server, so CORS is mostly unnecessary. `django-cors-headers` gets added
+  only if the browser has to call Django directly (e.g. the WebSocket in F4).
+- **Contract.** `drf-spectacular` generates the OpenAPI schema, and the frontend
+  types are generated from it. Changing the API means regenerating the types; the
+  TypeScript compiler then shows every place in the frontend that broke.
+- **WebSocket auth (F4).** The browser can't attach an `Authorization` header to a
+  WebSocket, so Phase 7.2 adds a short-lived, single-use WS ticket issued over REST.
+
+---
+
+## 7. Working agreement
 
 - **You write the code.** I explain the concept, set the task and its DoD, then review it like a PR.
 - One step = one or more small commits, with clear messages.

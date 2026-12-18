@@ -1,4 +1,4 @@
-# Python
+# Python (backend/)
 __pycache__/
 *.py[cod]
 .venv
@@ -8,12 +8,19 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Django (later)
+# Django
 staticfiles/
 media/
 *.sqlite3
 
-# Secrets
+# Node / Next.js (frontend/)
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets: every .env anywhere, except committed templates
 .env
 .env.*
 !.env.example

@@ -29,6 +29,7 @@ Updated at the end of every session.
 | 006 | 2026-12-17 | Django 6.1.x, DRF 3.18.x, Postgres 18 in Docker Compose (Django runs on the host for now), `django-environ` for settings | Current stable releases. Single `settings.py` driven by env vars (12-factor), no base/dev/prod split until there is a real need |
 | 007 | 2026-12-17 | Layout: `config/` = project package, feature apps under `apps/` | Keeps 8+ apps out of the repo root. `config` makes clear it is wiring, not features |
 | 008 | 2026-12-17 | Custom `User` model created **before the first `migrate`** | Swapping `AUTH_USER_MODEL` after the first migration is a painful manual data migration. Django docs recommend it for every new project |
+| 009 | 2026-12-18 | **Monorepo:** Django in `backend/`, Next.js in `frontend/` (from F0). Root keeps Compose, docs, `.gitignore`, `.vscode`. Env split: root `.env` = Compose/infrastructure (`POSTGRES_*`), `backend/.env` = Django | One portfolio link, one Compose file for the whole stack, API + UI changes in one PR. Each service owns its own config, as it will in containers |
 
 ## Session log
 
@@ -51,6 +52,10 @@ Updated at the end of every session.
 - Wrote PLAN.md: scope, domain model, RBAC matrix, API surface, all phases split into steps with DoD
 - Step 2.1 done: Django 6.1.4, DRF 3.18.3, psycopg 3.3, django-environ 0.14, pytest-django, factory-boy. Postgres 18 healthy in Compose (127.0.0.1:5432). `.env` (gitignored, mode 600) + `.env.example`. Missing SECRET_KEY fails at startup; DEBUG defaults to False. Ruff E501 ignored (formatter owns line length)
 
+### Session 4 — 2026-12-18
+- Added the frontend track to PLAN.md §6: milestones F0–F5 tied to backend phases, BFF token storage, OpenAPI → TS types, WS ticket auth
+- Moved to a monorepo (ADR 009): `git mv` into `backend/`, `.venv` link moved, env split, README added, VS Code interpreter/pytest paths updated. Checks and lint pass from `backend/`. **All Python commands now run from `backend/`**
+
 ## Concepts learned
 - **Lesson 1:** mutability/identity (`is` vs `==`), truthiness, None-sentinel defaults, `*args`/`**kwargs`/keyword-only, comprehensions + generators, `sorted(key=)`, star-unpacking, `collections.Counter`
 
@@ -64,3 +69,4 @@ Updated at the end of every session.
 - [x] **Phase 2 · Step 2.1:** deps, `startproject config .`, Postgres 18 in Compose, env-based settings, `manage.py check` (done by Claude at user's request)
 - [ ] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager, `AUTH_USER_MODEL`, first `migrate`, first tests
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5
+- [x] Frontend repo layout: monorepo (ADR 009)
