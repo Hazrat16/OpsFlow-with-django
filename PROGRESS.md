@@ -1,14 +1,15 @@
 # OpsFlow — Progress Log
 
 Running record of phases, architectural decisions, and pending work.
+The full roadmap (domain model, API, step-by-step plan) is in [PLAN.md](PLAN.md).
 Updated at the end of every session.
 
 ## Phase status
 
 | Phase | Topic | Status |
 |-------|-------|--------|
-| 1 | Python + Django fundamentals | 🟡 In progress — Lesson 1 |
-| 2 | Project architecture, models, ORM, migrations, admin | ⬜ |
+| 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
+| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.2: custom User |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ⬜ |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
@@ -24,6 +25,10 @@ Updated at the end of every session.
 | 002 | 2026-12-16 | Keep the repo on the NTFS drive. Put the venv at `~/.venvs/opsflow` (`UV_PROJECT_ENVIRONMENT`), set `UV_LINK_MODE=copy` and `core.fileMode=false` | NTFS (fuseblk) breaks venv symlinks and exec bits, and uv's hardlinks can't cross filesystems |
 | 003 | 2026-12-16 | Condensed Python track (3 lessons + mini-capstone) before Django | Experienced engineer. Focus on idioms Django depends on. |
 | 004 | 2026-12-16 | `.venv` in the repo is a **symlink** to `~/.venvs/opsflow`. `link-mode = "copy"` lives in `pyproject.toml` | Env vars only exist in interactive shells. Without them uv silently built a second venv on NTFS. Now uv, VS Code and any subprocess all find the same venv with no env vars. |
+| 005 | 2026-12-17 | Stop the standalone Python track after Lesson 1. Teach Python features (classes, dunders, decorators, context managers) just in time, inside Django code | User's choice: learn by building. Lesson 2 files kept in `learning/lesson02` as optional reference |
+| 006 | 2026-12-17 | Django 6.1.x, DRF 3.18.x, Postgres 18 in Docker Compose (Django runs on the host for now), `django-environ` for settings | Current stable releases. Single `settings.py` driven by env vars (12-factor), no base/dev/prod split until there is a real need |
+| 007 | 2026-12-17 | Layout: `config/` = project package, feature apps under `apps/` | Keeps 8+ apps out of the repo root. `config` makes clear it is wiring, not features |
+| 008 | 2026-12-17 | Custom `User` model created **before the first `migrate`** | Swapping `AUTH_USER_MODEL` after the first migration is a painful manual data migration. Django docs recommend it for every new project |
 
 ## Session log
 
@@ -36,16 +41,26 @@ Updated at the end of every session.
 ### Session 2 — 2026-12-16
 - Environment set up: uv, Python 3.13.18, venv at `~/.venvs/opsflow`, ruff + pytest, git repo initialised
 - Hardened setup (ADR 004): `.venv` symlink, ruff/pytest config in pyproject, VS Code interpreter set to `${workspaceFolder}/.venv`, Ruff extension installed
+- Lesson 1 reviewed: all checks pass, ruff clean. Strengths: O(n) set dedupe, `is not None`, None-sentinel default, generator in `all()`, `Counter`, star-unpacking
+- Review findings: `row.get(k) == v` makes `filter(x=None)` match rows missing the key; import inside a function; 2 written questions skipped; commit subject too long
+- Lesson 2 delivered: classes, class vs instance attrs, dunders, @property, @classmethod, super(), StrEnum, dataclasses
+
+### Session 3 — 2026-12-17
+- User chose to skip the rest of the Python track and start the project (ADR 005)
+- Stack versions and layout fixed (ADR 006–008). Phase 2 Step 1 assigned
+- Wrote PLAN.md: scope, domain model, RBAC matrix, API surface, all phases split into steps with DoD
+- Step 2.1 done: Django 6.1.4, DRF 3.18.3, psycopg 3.3, django-environ 0.14, pytest-django, factory-boy. Postgres 18 healthy in Compose (127.0.0.1:5432). `.env` (gitignored, mode 600) + `.env.example`. Missing SECRET_KEY fails at startup; DEBUG defaults to False. Ruff E501 ignored (formatter owns line length)
 
 ## Concepts learned
-- (filled in as lessons are reviewed)
+- **Lesson 1:** mutability/identity (`is` vs `==`), truthiness, None-sentinel defaults, `*args`/`**kwargs`/keyword-only, comprehensions + generators, `sorted(key=)`, star-unpacking, `collections.Counter`
 
 ## Pending tasks
 - [x] Install uv + Python 3.13, set env vars, `git init`, `uv init`, `uv add --dev ruff pytest` (Session 2)
-- [ ] Solve `learning/lesson01/ex_01_data_model.py`
-- [ ] Solve `learning/lesson01/ex_02_functions.py`
-- [ ] Solve `learning/lesson01/ex_03_comprehensions.py`
-- [ ] Code review of Lesson 1 solutions
-- [ ] Lesson 2: classes, dunders, properties, dataclasses
-- [ ] Lesson 3: decorators, context managers, exceptions, typing, generators, pytest
-- [ ] Mini-capstone: pure-Python Incident state machine + tests
+- [x] Solve `learning/lesson01/ex_01_data_model.py`
+- [x] Solve `learning/lesson01/ex_02_functions.py`
+- [x] Solve `learning/lesson01/ex_03_comprehensions.py`
+- [x] Code review of Lesson 1 solutions
+- [ ] (optional) Lesson 1 follow-ups and Lesson 2 exercises: skipped by choice, ADR 005
+- [x] **Phase 2 · Step 2.1:** deps, `startproject config .`, Postgres 18 in Compose, env-based settings, `manage.py check` (done by Claude at user's request)
+- [ ] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager, `AUTH_USER_MODEL`, first `migrate`, first tests
+- [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5

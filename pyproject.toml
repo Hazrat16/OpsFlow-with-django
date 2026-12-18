@@ -2,11 +2,18 @@
 name = "opsflow"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "django>=6.1,<6.2",
+    "django-environ>=0.12",
+    "djangorestframework>=3.18,<3.19",
+    "psycopg[binary]>=3.2",
+]
 
 [dependency-groups]
 dev = [
+    "factory-boy>=3.3.3",
     "pytest>=9.2.0",
+    "pytest-django>=4.14.0",
     "ruff>=0.17.7",
 ]
 
@@ -22,6 +29,11 @@ line-length = 88
 # E/F: pyflakes+pycodestyle, I: import sorting, B: bugbear (catches mutable defaults!),
 # UP: modern syntax, SIM: simplifications, DJ: Django-specific (used from Phase 2)
 select = ["E", "F", "I", "B", "UP", "SIM", "DJ"]
+# The formatter already wraps code at 88; E501 would only flag unbreakable strings.
+ignore = ["E501"]
 
 [tool.pytest.ini_options]
-testpaths = ["learning", "tests"]
+DJANGO_SETTINGS_MODULE = "config.settings"
+testpaths = ["apps"]
+python_files = ["test_*.py", "tests.py"]
+addopts = "--strict-markers"
