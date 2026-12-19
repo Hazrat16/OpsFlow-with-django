@@ -9,7 +9,7 @@ Updated at the end of every session.
 | Phase | Topic | Status |
 |-------|-------|--------|
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
-| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.4: services + incidents models |
+| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.5: admin polish (mostly done) → 2.6 ORM practice |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ⬜ |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
@@ -34,6 +34,10 @@ Updated at the end of every session.
 | 011 | 2026-12-19 | `apps.core.models.BaseModel` (abstract): UUID PK + `created_at` + `updated_at` for every domain model (not User) | Same three columns on ~12 models. An abstract model copies field definitions into each table: no shared table, no JOIN |
 | 012 | 2026-12-19 | Enforce enums and invariants in Postgres too: `CheckConstraint` for `role IN (...)` and lowercase slug, `UniqueConstraint` with `violation_error_message` | `choices` is only checked by forms/serializers; `bulk_update`, raw SQL or a bug would bypass it. The message makes `full_clean()`/serializers report a clean 400 instead of a 500 |
 | 013 | 2026-12-19 | Admin pages must cost a constant number of queries; every list/inline has a "1 row vs 10 rows" query-count test. Member inline is read-only for `user`; members are added from the Membership admin | Measured: editable autocomplete inline = 2 queries per member. Customers will manage members through the API (Phase 4); the admin is for staff |
+| 014 | 2026-12-19 | `on_delete` per relation: Service→Org `CASCADE`; Incident→Service **`RESTRICT`**; Incident→User (`created_by`, `assignee`) `SET_NULL` | You can't delete a service with incidents (retire it with `is_active=False`). `PROTECT` would also block deleting a whole org, because the cascade reaches services before incidents; `RESTRICT` allows it when the referencing incidents are deleted in the same operation. Deleting a user must never delete incident history |
+| 015 | 2026-12-19 | `Incident.organization` is stored even though `service.organization` implies it. The match is checked in `clean()` (and in the Phase 5 service layer); the factory derives the org from the service | Every incident query is tenant-scoped and needs the org in its indexes. Django has no composite foreign keys, so the database can't enforce this cross-table rule |
+| 016 | 2026-12-19 | Lifecycle consistency in `CHECK` constraints: `resolved_at` set ⇔ resolved; `acknowledged_at` set when acknowledged, null when triggered; timestamps never before `triggered_at`; `number ≥ 1` | Phase 5 transitions get a safety net: no bug can store an impossible state, and it's what MTTA/MTTR analytics will depend on |
+| 017 | 2026-12-19 | Indexes come from the query patterns: `(org, status, triggered_at DESC)` for the list, `(org, triggered_at DESC)` for unfiltered lists and time ranges. Each has an `EXPLAIN` test on realistic data after `ANALYZE` | The planner chooses by statistics; a 1-row test table gave a misleading plan. Tests assert which index serves the filter, not the exact plan shape |
 
 ## Session log
 
@@ -66,6 +70,7 @@ Updated at the end of every session.
 - Step 2.3 done (ADR 011–013). Python gotcha hit: a class body isn't an enclosing scope, so nested `Meta` can't see a nested `Role` → `MembershipRole` moved to module level
 - Dropped Django's automatic index on `Membership.organization_id` (`db_index=False`): the unique (organization_id, user_id) index starts with that column, so it already serves those lookups
 - Checked every N+1 test by breaking the code it guards and watching it fail
+- Step 2.4 done: Service + Incident (ADR 014–017). Found: PROTECT would block org deletion (→ RESTRICT); an index test on a 1-row table gave a misleading plan (→ realistic data + ANALYZE); migrations regenerated in dependency order to get one 0001 per app
 
 ## Concepts learned
 - **Lesson 1:** mutability/identity (`is` vs `==`), truthiness, None-sentinel defaults, `*args`/`**kwargs`/keyword-only, comprehensions + generators, `sorted(key=)`, star-unpacking, `collections.Counter`
@@ -81,7 +86,10 @@ Updated at the end of every session.
 - [x] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager + admin, `AUTH_USER_MODEL`, first `migrate`, 22 tests (implemented by Claude at user's request)
 - [ ] Step 2.2 follow-up (user): write the `with_email` test (questions answered and reviewed ✅, committed ✅)
 - [x] **Phase 2 · Step 2.3:** `apps/core` BaseModel, `apps/organizations` Organization + Membership + admin, 23 new tests (45 total)
-- [ ] Step 2.3 follow-up (user): questions + exercise, commit
-- [ ] **Phase 2 · Step 2.4:** `apps/services` + `apps/incidents` models
+- [ ] Step 2.3 follow-up (user): "orgs Alice owns" test (questions answered by Claude at user's request; committed ✅)
+- [x] **Phase 2 · Step 2.4:** `apps/services` + `apps/incidents` models, admin, 40 new tests (85 total)
+- [ ] Step 2.4 follow-up (user): questions + exercise, commit
+- [ ] Phase 5: `assignee` must be a member of the incident's org (needs a query, so it goes in the service layer)
+- [ ] **Phase 2 · Step 2.6:** ORM practice (2.5 admin mostly done alongside each model)
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5
 - [x] Frontend repo layout: monorepo (ADR 009)
