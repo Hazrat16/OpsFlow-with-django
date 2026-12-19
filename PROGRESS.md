@@ -9,7 +9,7 @@ Updated at the end of every session.
 | Phase | Topic | Status |
 |-------|-------|--------|
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
-| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.3: organizations |
+| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.4: services + incidents models |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ⬜ |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
@@ -31,6 +31,9 @@ Updated at the end of every session.
 | 008 | 2026-12-17 | Custom `User` model created **before the first `migrate`** | Swapping `AUTH_USER_MODEL` after the first migration is a painful manual data migration. Django docs recommend it for every new project |
 | 009 | 2026-12-18 | **Monorepo:** Django in `backend/`, Next.js in `frontend/` (from F0). Root keeps Compose, docs, `.gitignore`, `.vscode`. Env split: root `.env` = Compose/infrastructure (`POSTGRES_*`), `backend/.env` = Django | One portfolio link, one Compose file for the whole stack, API + UI changes in one PR. Each service owns its own config, as it will in containers |
 | 010 | 2026-12-18 | `User(AbstractUser)` with `username = None`, UUID PK, email login. Emails stored as typed (domain lowercased), unique via `UNIQUE (LOWER(email))`, looked up with `User.objects.with_email()` (`LOWER(email) = LOWER(%s)`) | `AbstractUser` keeps the admin/permissions integration for free. Lowercasing the local part changes user data, so case is ignored in comparisons instead. `email__iexact` generates `UPPER(...)`, which can't use the `LOWER` index (checked with EXPLAIN: seq scan vs index scan) |
+| 011 | 2026-12-19 | `apps.core.models.BaseModel` (abstract): UUID PK + `created_at` + `updated_at` for every domain model (not User) | Same three columns on ~12 models. An abstract model copies field definitions into each table: no shared table, no JOIN |
+| 012 | 2026-12-19 | Enforce enums and invariants in Postgres too: `CheckConstraint` for `role IN (...)` and lowercase slug, `UniqueConstraint` with `violation_error_message` | `choices` is only checked by forms/serializers; `bulk_update`, raw SQL or a bug would bypass it. The message makes `full_clean()`/serializers report a clean 400 instead of a 500 |
+| 013 | 2026-12-19 | Admin pages must cost a constant number of queries; every list/inline has a "1 row vs 10 rows" query-count test. Member inline is read-only for `user`; members are added from the Membership admin | Measured: editable autocomplete inline = 2 queries per member. Customers will manage members through the API (Phase 4); the admin is for staff |
 
 ## Session log
 
@@ -58,6 +61,12 @@ Updated at the end of every session.
 - Moved to a monorepo (ADR 009): `git mv` into `backend/`, `.venv` link moved, env split, README added, VS Code interpreter/pytest paths updated. Checks and lint pass from `backend/`. **All Python commands now run from `backend/`**
 - Step 2.2 done: accounts app, custom User/UserManager, admin forms for an email-only user, first `migrate` (all Django apps), UserFactory, 22 tests (models, auth, admin). Found and fixed: `iexact` login lookup couldn't use the `LOWER(email)` index (ADR 010)
 
+### Session 5 — 2026-12-19
+- Reviewed user's answers to the Step 2.2 questions (Q1 right; Q2 and Q3 half right: emails aren't stored lowercased; `unique=True` exists for Django's `auth.E003` check; a plain-text password makes `check_password` return False, so login breaks)
+- Step 2.3 done (ADR 011–013). Python gotcha hit: a class body isn't an enclosing scope, so nested `Meta` can't see a nested `Role` → `MembershipRole` moved to module level
+- Dropped Django's automatic index on `Membership.organization_id` (`db_index=False`): the unique (organization_id, user_id) index starts with that column, so it already serves those lookups
+- Checked every N+1 test by breaking the code it guards and watching it fail
+
 ## Concepts learned
 - **Lesson 1:** mutability/identity (`is` vs `==`), truthiness, None-sentinel defaults, `*args`/`**kwargs`/keyword-only, comprehensions + generators, `sorted(key=)`, star-unpacking, `collections.Counter`
 
@@ -70,7 +79,9 @@ Updated at the end of every session.
 - [ ] (optional) Lesson 1 follow-ups and Lesson 2 exercises: skipped by choice, ADR 005
 - [x] **Phase 2 · Step 2.1:** deps, `startproject config .`, Postgres 18 in Compose, env-based settings, `manage.py check` (done by Claude at user's request)
 - [x] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager + admin, `AUTH_USER_MODEL`, first `migrate`, 22 tests (implemented by Claude at user's request)
-- [ ] Step 2.2 follow-up (user): `createsuperuser` + admin login, comprehension questions, write the `with_email` test, commit
-- [ ] **Phase 2 · Step 2.3:** `apps/organizations`: Organization + Membership
+- [ ] Step 2.2 follow-up (user): write the `with_email` test (questions answered and reviewed ✅, committed ✅)
+- [x] **Phase 2 · Step 2.3:** `apps/core` BaseModel, `apps/organizations` Organization + Membership + admin, 23 new tests (45 total)
+- [ ] Step 2.3 follow-up (user): questions + exercise, commit
+- [ ] **Phase 2 · Step 2.4:** `apps/services` + `apps/incidents` models
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5
 - [x] Frontend repo layout: monorepo (ADR 009)
