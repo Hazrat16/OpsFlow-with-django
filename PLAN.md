@@ -71,7 +71,7 @@ User ──< Membership >── Organization
 
 | Model | Key fields | Constraints |
 |---|---|---|
-| **User** | email (login), full_name, is_active | unique email (case-insensitive) |
+| **User** | email (login), first_name, last_name, is_active (from `AbstractUser`) | unique email (case-insensitive: `UNIQUE (LOWER(email))`) |
 | **Organization** | name, slug, `incident_counter` | unique slug |
 | **Membership** | user, org, role ∈ {owner, admin, responder, viewer} | unique (user, org) |
 | **Invitation** | org, email, role, `token_hash`, invited_by, expires_at, accepted_at | one *pending* invite per (org, email): partial unique constraint |

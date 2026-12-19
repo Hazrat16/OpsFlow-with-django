@@ -48,10 +48,13 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "rest_framework",
 ]
-LOCAL_APPS: list[str] = [
-    # "apps.accounts",  ← Step 2.2
+LOCAL_APPS = [
+    "apps.accounts",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
+
+# Must be set before the first `migrate`: every FK to users is built from it.
+AUTH_USER_MODEL = "accounts.User"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

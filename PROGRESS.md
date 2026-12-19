@@ -9,7 +9,7 @@ Updated at the end of every session.
 | Phase | Topic | Status |
 |-------|-------|--------|
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
-| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.2: custom User |
+| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.3: organizations |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ⬜ |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
@@ -30,6 +30,7 @@ Updated at the end of every session.
 | 007 | 2026-12-17 | Layout: `config/` = project package, feature apps under `apps/` | Keeps 8+ apps out of the repo root. `config` makes clear it is wiring, not features |
 | 008 | 2026-12-17 | Custom `User` model created **before the first `migrate`** | Swapping `AUTH_USER_MODEL` after the first migration is a painful manual data migration. Django docs recommend it for every new project |
 | 009 | 2026-12-18 | **Monorepo:** Django in `backend/`, Next.js in `frontend/` (from F0). Root keeps Compose, docs, `.gitignore`, `.vscode`. Env split: root `.env` = Compose/infrastructure (`POSTGRES_*`), `backend/.env` = Django | One portfolio link, one Compose file for the whole stack, API + UI changes in one PR. Each service owns its own config, as it will in containers |
+| 010 | 2026-12-18 | `User(AbstractUser)` with `username = None`, UUID PK, email login. Emails stored as typed (domain lowercased), unique via `UNIQUE (LOWER(email))`, looked up with `User.objects.with_email()` (`LOWER(email) = LOWER(%s)`) | `AbstractUser` keeps the admin/permissions integration for free. Lowercasing the local part changes user data, so case is ignored in comparisons instead. `email__iexact` generates `UPPER(...)`, which can't use the `LOWER` index (checked with EXPLAIN: seq scan vs index scan) |
 
 ## Session log
 
@@ -55,6 +56,7 @@ Updated at the end of every session.
 ### Session 4 — 2026-12-18
 - Added the frontend track to PLAN.md §6: milestones F0–F5 tied to backend phases, BFF token storage, OpenAPI → TS types, WS ticket auth
 - Moved to a monorepo (ADR 009): `git mv` into `backend/`, `.venv` link moved, env split, README added, VS Code interpreter/pytest paths updated. Checks and lint pass from `backend/`. **All Python commands now run from `backend/`**
+- Step 2.2 done: accounts app, custom User/UserManager, admin forms for an email-only user, first `migrate` (all Django apps), UserFactory, 22 tests (models, auth, admin). Found and fixed: `iexact` login lookup couldn't use the `LOWER(email)` index (ADR 010)
 
 ## Concepts learned
 - **Lesson 1:** mutability/identity (`is` vs `==`), truthiness, None-sentinel defaults, `*args`/`**kwargs`/keyword-only, comprehensions + generators, `sorted(key=)`, star-unpacking, `collections.Counter`
@@ -67,6 +69,8 @@ Updated at the end of every session.
 - [x] Code review of Lesson 1 solutions
 - [ ] (optional) Lesson 1 follow-ups and Lesson 2 exercises: skipped by choice, ADR 005
 - [x] **Phase 2 · Step 2.1:** deps, `startproject config .`, Postgres 18 in Compose, env-based settings, `manage.py check` (done by Claude at user's request)
-- [ ] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager, `AUTH_USER_MODEL`, first `migrate`, first tests
+- [x] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager + admin, `AUTH_USER_MODEL`, first `migrate`, 22 tests (implemented by Claude at user's request)
+- [ ] Step 2.2 follow-up (user): `createsuperuser` + admin login, comprehension questions, write the `with_email` test, commit
+- [ ] **Phase 2 · Step 2.3:** `apps/organizations`: Organization + Membership
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5
 - [x] Frontend repo layout: monorepo (ADR 009)
