@@ -9,7 +9,7 @@ Updated at the end of every session.
 | Phase | Topic | Status |
 |-------|-------|--------|
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
-| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.5: admin polish (mostly done) → 2.6 ORM practice |
+| 2 | Project architecture, models, ORM, migrations, admin | 🟡 In progress — Step 2.6: ORM practice (user's exercise) |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ⬜ |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
@@ -70,6 +70,8 @@ Updated at the end of every session.
 - Step 2.3 done (ADR 011–013). Python gotcha hit: a class body isn't an enclosing scope, so nested `Meta` can't see a nested `Role` → `MembershipRole` moved to module level
 - Dropped Django's automatic index on `Membership.organization_id` (`db_index=False`): the unique (organization_id, user_id) index starts with that column, so it already serves those lookups
 - Checked every N+1 test by breaking the code it guards and watching it fail
+- Step 2.4 follow-up questions answered by Claude at user's request
+- Step 2.6 set up: `backend/exercises/` (outside pytest testpaths, so the main suite stays green). Checked against a private reference solution, and checked that naive N+1 versions fail. Corrected a wrong hint of mine: Meta.ordering hasn't affected GROUP BY since Django 3.1
 - Step 2.4 done: Service + Incident (ADR 014–017). Found: PROTECT would block org deletion (→ RESTRICT); an index test on a 1-row table gave a misleading plan (→ realistic data + ANALYZE); migrations regenerated in dependency order to get one 0001 per app
 
 ## Concepts learned
@@ -86,10 +88,10 @@ Updated at the end of every session.
 - [x] **Phase 2 · Step 2.2:** `apps/accounts` custom User + manager + admin, `AUTH_USER_MODEL`, first `migrate`, 22 tests (implemented by Claude at user's request)
 - [ ] Step 2.2 follow-up (user): write the `with_email` test (questions answered and reviewed ✅, committed ✅)
 - [x] **Phase 2 · Step 2.3:** `apps/core` BaseModel, `apps/organizations` Organization + Membership + admin, 23 new tests (45 total)
-- [ ] Step 2.3 follow-up (user): "orgs Alice owns" test (questions answered by Claude at user's request; committed ✅)
 - [x] **Phase 2 · Step 2.4:** `apps/services` + `apps/incidents` models, admin, 40 new tests (85 total)
 - [ ] Step 2.4 follow-up (user): questions + exercise, commit
 - [ ] Phase 5: `assignee` must be a member of the incident's org (needs a query, so it goes in the service layer)
-- [ ] **Phase 2 · Step 2.6:** ORM practice (2.5 admin mostly done alongside each model)
+- [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
+- [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5
 - [x] Frontend repo layout: monorepo (ADR 009)
