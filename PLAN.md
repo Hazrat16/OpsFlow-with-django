@@ -155,7 +155,7 @@ Lesson 1 done. Further Python is taught when it first appears in Django code.
 ### Phase 3 — Django REST Framework
 | Step | Build | Concepts | DoD |
 |---|---|---|---|
-| 3.1 | Services API with `APIView` (temporary: no auth yet) | request/response cycle, `Serializer` vs `ModelSerializer` | API tests for list/create/retrieve |
+| 3.1 | Services API with `APIView` (session auth + membership check until Phase 4) | request/response cycle, `Serializer` vs `ModelSerializer` | API tests for list/create/retrieve |
 | 3.2 | Refactor to `ModelViewSet` + router | generic views, mixins, routers, what a ViewSet hides | same tests stay green |
 | 3.3 | Validation | field / object `validate`, DB constraints vs serializer validation | 400 tests for each rule |
 | 3.4 | Exception handler, pagination, filtering | custom `EXCEPTION_HANDLER`, cursor pagination, `django-filter` | uniform error envelope tested |

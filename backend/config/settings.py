@@ -100,6 +100,26 @@ DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 
 
+# Django REST Framework
+# Secure by default: every endpoint requires a logged-in user unless a view
+# explicitly opts out. DRF's own default is AllowAny.
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        # Admin login session, so the browsable API works in development.
+        # JWT replaces this as the API's main auth in Phase 4.1.
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    # JSON in only. With form data, DRF treats a missing boolean as an
+    # unchecked HTML checkbox (False), silently overriding model defaults.
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    # APIClient sends JSON unless a test says otherwise (its default is multipart).
+    "TEST_REQUEST_DEFAULT_FORMAT": "json",
+}
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
