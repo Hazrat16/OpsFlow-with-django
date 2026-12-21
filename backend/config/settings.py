@@ -47,6 +47,8 @@ DJANGO_APPS = [
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
+    "django_filters",
+    "drf_spectacular",
 ]
 LOCAL_APPS = [
     "apps.core",
@@ -117,6 +119,36 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     # APIClient sends JSON unless a test says otherwise (its default is multipart).
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
+    # Every error: {"error": {"code", "message", "details"}} (ADR 023).
+    "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+    # Every list: {"next", "previous", "results"} (ADR 024).
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.CursorPagination",
+    # Each backend only acts if the view opts in: filterset_fields /
+    # filterset_class, search_fields, ordering_fields.
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "apps.core.filters.OrderingFilter",
+    ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# OpenAPI schema (Phase 3.5). The frontend generates its TypeScript types
+# from it (PLAN.md §6, F0).
+SPECTACULAR_SETTINGS = {
+    "TITLE": "OpsFlow API",
+    "DESCRIPTION": "Incident management and on-call. Errors use one envelope: "
+    '{"error": {"code", "message", "details"}}.',
+    "VERSION": "1.0.0",
+    # Don't list /api/schema/ itself as an endpoint in the schema.
+    "SERVE_INCLUDE_SCHEMA": False,
+    # Separate request/response components (ServiceRequest vs Service), so
+    # read-only fields like `id` aren't required in the TS request types.
+    "COMPONENT_SPLIT_REQUEST": True,
+    # The schema describes endpoints, never data, and our API isn't secret:
+    # public, so tooling (openapi-typescript) can fetch it. Every endpoint it
+    # describes still requires auth.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
 }
 
 

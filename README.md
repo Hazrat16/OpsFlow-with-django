@@ -21,6 +21,6 @@ docker compose up -d --wait             # Postgres on 127.0.0.1:5432
 cd backend
 uv sync                                 # Python 3.13 + dependencies
 uv run python manage.py migrate
-uv run python manage.py runserver       # http://127.0.0.1:8000
+uv run python manage.py runserver       # http://127.0.0.1:8000  (API docs: /api/docs/)
 uv run pytest
 ```
