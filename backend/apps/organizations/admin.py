@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 
-from .models import Membership, Organization
+from .models import Invitation, Membership, Organization
 
 
 class MembershipInline(admin.TabularInline):
@@ -57,3 +57,27 @@ class MembershipAdmin(admin.ModelAdmin):
     # JOINs every ForeignKey that appears in list_display.
     autocomplete_fields = ("user", "organization")
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(Invitation)
+class InvitationAdmin(admin.ModelAdmin):
+    """Read-only view of invitations. Create them through the API: the
+    plain token exists only in the email, so an invite made here couldn't
+    be sent."""
+
+    list_display = ("email", "organization", "role", "expires_at", "accepted_at")
+    list_filter = ("role",)
+    search_fields = ("email", "organization__name")
+    # token_hash is safe to show (it can't be reversed), but there's no use for it.
+    exclude = ("token_hash",)
+    readonly_fields = (
+        "organization",
+        "email",
+        "role",
+        "invited_by",
+        "expires_at",
+        "accepted_at",
+    )
+
+    def has_add_permission(self, request):
+        return False

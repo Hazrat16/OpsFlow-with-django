@@ -24,3 +24,20 @@ uv run python manage.py migrate
 uv run python manage.py runserver       # http://127.0.0.1:8000  (API docs: /api/docs/)
 uv run pytest
 ```
+
+### Trying the API
+
+Swagger UI at http://127.0.0.1:8000/api/docs/ lists every endpoint. From a shell:
+
+```bash
+API=http://127.0.0.1:8000/api/v1
+curl -s -X POST $API/auth/register/ -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com", "password": "a-long-passphrase"}'
+ACCESS=$(curl -s -X POST $API/auth/token/ -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com", "password": "a-long-passphrase"}' | jq -r .access)
+curl -s -X POST $API/orgs/ -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' -d '{"name": "Acme"}'
+curl -s $API/orgs/acme/services/ -H "Authorization: Bearer $ACCESS"
+```
+
+Invitation emails are printed to the runserver console (console email backend).

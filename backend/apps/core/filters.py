@@ -16,6 +16,11 @@ class OrderingFilter(filters.OrderingFilter):
     serializer field, which would let clients sort by unindexed columns.
     """
 
+    def get_default_valid_fields(self, queryset, view, context=None):
+        # DRF's fallback when a view sets no ordering_fields: every serializer
+        # field. Ours: none, so ?ordering= is ignored unless a view opts in.
+        return []
+
     def get_ordering(self, request, queryset, view):
         ordering = super().get_ordering(request, queryset, view)
         if ordering and not any(f.lstrip("-") in ("id", "pk") for f in ordering):

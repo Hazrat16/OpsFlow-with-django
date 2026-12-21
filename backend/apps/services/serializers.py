@@ -1,8 +1,8 @@
 from django.db import IntegrityError, transaction
-from django.utils.text import slugify
 from rest_framework import serializers
 
 from apps.core.db import constraint_name
+from apps.core.text import slug_from_name
 from apps.incidents.models import Incident
 
 from .models import Service
@@ -71,7 +71,7 @@ class ServiceSerializer(serializers.ModelSerializer):
         return attrs
 
     def _slug_from_name(self, name: str) -> str:
-        slug = slugify(name)[:SLUG_MAX_LENGTH].strip("-")
+        slug = slug_from_name(name, SLUG_MAX_LENGTH)
         if not slug:  # e.g. name "!!!" has no slug-able characters
             raise serializers.ValidationError(
                 {"slug": "Could not derive a slug from the name; please provide one."}

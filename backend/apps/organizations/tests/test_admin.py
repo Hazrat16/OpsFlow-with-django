@@ -3,7 +3,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from .factories import MembershipFactory, OrganizationFactory
+from .factories import InvitationFactory, MembershipFactory, OrganizationFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -73,3 +73,24 @@ def test_org_change_page_query_count_does_not_grow_with_members(admin_client):
     with_ten = _count_queries(admin_client, url)
 
     assert with_ten == with_one
+
+
+def test_invitation_admin_is_read_only_and_hides_the_hash(admin_client):
+    invitation = InvitationFactory()
+    changelist = admin_client.get(reverse("admin:organizations_invitation_changelist"))
+    assert changelist.status_code == 200
+    assert invitation.email.encode() in changelist.content
+    change = admin_client.get(
+        reverse("admin:organizations_invitation_change", args=[invitation.pk])
+    )
+    assert change.status_code == 200
+    assert invitation.token_hash.encode() not in change.content
+    add = admin_client.get(reverse("admin:organizations_invitation_add"))
+    assert add.status_code == 403
+
+
+def test_invitation_changelist_query_count(admin_client, django_assert_max_num_queries):
+    InvitationFactory.create_batch(10)
+    # list_display shows organization: must be JOINed, not one query per row.
+    with django_assert_max_num_queries(8):
+        admin_client.get(reverse("admin:organizations_invitation_changelist"))

@@ -24,6 +24,7 @@ def error(description: str) -> OpenApiResponse:
 
 # The errors any tenant-scoped endpoint can return, for extend_schema(responses=...).
 COMMON_ERRORS = {
-    403: error("Not logged in."),
+    401: error("Not logged in, or the token is invalid or expired."),
+    403: error("Your role in this organization doesn't allow this."),
     404: error("No such organization (or you're not a member), or no such object."),
 }

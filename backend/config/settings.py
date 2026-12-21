@@ -12,6 +12,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+from datetime import timedelta
 from pathlib import Path
 
 import environ
@@ -49,6 +50,8 @@ THIRD_PARTY_APPS = [
     "rest_framework",
     "django_filters",
     "drf_spectacular",
+    # Stores issued refresh tokens and the ones revoked (logout, rotation).
+    "rest_framework_simplejwt.token_blacklist",
 ]
 LOCAL_APPS = [
     "apps.core",
@@ -107,8 +110,12 @@ DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 # explicitly opts out. DRF's own default is AllowAny.
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        # Admin login session, so the browsable API works in development.
-        # JWT replaces this as the API's main auth in Phase 4.1.
+        # The API's auth: "Authorization: Bearer <access token>" (ADR 026).
+        # First in the list, so an anonymous request gets 401 with a
+        # "WWW-Authenticate: Bearer" header.
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # Admin login session, so the browsable API and Swagger UI work after
+        # logging in at /admin/. Unsafe methods need the CSRF token.
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -131,6 +138,25 @@ REST_FRAMEWORK = {
         "apps.core.filters.OrderingFilter",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Only views that set `throttle_scope` are throttled (login, register,
+    # invitation accept: the endpoints worth brute-forcing). Counters live in
+    # the cache: per-process memory now, Redis in Phase 6.
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {"auth": env("AUTH_THROTTLE_RATE", default="20/min")},
+}
+
+# JWT (Phase 4.1). Short-lived access tokens; long-lived refresh tokens that
+# are single-use: every refresh returns a new one and blacklists the old one,
+# so a stolen refresh token stops working as soon as either party uses it.
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    # SIGNING_KEY defaults to SECRET_KEY. Anyone with it can mint tokens for
+    # any user: it's as sensitive as the database password.
 }
 
 # OpenAPI schema (Phase 3.5). The frontend generates its TypeScript types
@@ -149,6 +175,12 @@ SPECTACULAR_SETTINGS = {
     # public, so tooling (openapi-typescript) can fetch it. Every endpoint it
     # describes still requires auth.
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    # Two "role" fields with different choices (all roles; invitable roles):
+    # name their enums, or spectacular invents "RoleE79Enum".
+    "ENUM_NAME_OVERRIDES": {
+        "MembershipRoleEnum": "apps.organizations.models.MembershipRole",
+        "InvitationRoleEnum": "apps.organizations.models.INVITABLE_ROLES",
+    },
 }
 
 
@@ -198,3 +230,8 @@ MAILERS = {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
 }
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="OpsFlow <no-reply@localhost>")
+
+# Where the Next.js app runs; used to build links in emails (invitations).
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
+INVITATION_TTL = timedelta(days=7)

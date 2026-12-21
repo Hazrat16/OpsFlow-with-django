@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.incidents.models import Incident
 from apps.incidents.tests.factories import IncidentFactory
+from apps.organizations.models import Membership
 from apps.organizations.tests.factories import MembershipFactory, OrganizationFactory
 from apps.services.models import Service
 from apps.services.serializers import ServiceSerializer
@@ -42,8 +43,9 @@ def resolved():
 
 @pytest.fixture
 def member():
-    """A logged-in-able user who belongs to one org."""
-    return MembershipFactory()
+    """An admin of one org: admins manage services. What each role may do
+    is tested in organizations/tests/test_rbac.py."""
+    return MembershipFactory(role=Membership.Role.ADMIN)
 
 
 @pytest.fixture
@@ -58,10 +60,12 @@ def org(member):
 
 
 class TestAuthAndTenancy:
-    def test_anonymous_is_rejected(self, api_client, org):
-        # 403, not 401: SessionAuthentication sends no WWW-Authenticate header,
-        # and HTTP says a 401 must have one. With JWT (Phase 4) this becomes 401.
-        assert api_client.get(list_url(org)).status_code == 403
+    def test_anonymous_is_401(self, api_client, org):
+        # 401 (not 403) since JWT: JWTAuthentication sends the
+        # "WWW-Authenticate: Bearer" header that a 401 requires.
+        response = api_client.get(list_url(org))
+        assert response.status_code == 401
+        assert response["WWW-Authenticate"].startswith("Bearer")
 
     def test_non_member_gets_404_not_403(self, client):
         other_org = ServiceFactory().organization

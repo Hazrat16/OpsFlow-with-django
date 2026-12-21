@@ -27,6 +27,14 @@ class Conflict(exceptions.APIException):
     default_code = "conflict"
 
 
+class Gone(exceptions.APIException):
+    """410: the thing existed but is no longer usable (an expired invitation)."""
+
+    status_code = status.HTTP_410_GONE
+    default_detail = "This resource is no longer available."
+    default_code = "gone"
+
+
 def api_exception_handler(exc, context):
     """REST_FRAMEWORK["EXCEPTION_HANDLER"]. Called for any exception a view raises."""
     # Django's own 404/403 carry messages like "No Organization matches the
@@ -51,6 +59,12 @@ def api_exception_handler(exc, context):
         details = exc.detail
         if not isinstance(details, dict):  # ValidationError("msg") or a list
             details = {"non_field_errors": details}
+    elif isinstance(exc.detail, dict):
+        # simplejwt's errors: {"detail": "...", "code": "...", "messages": [...]}.
+        # "messages" describes the token's internals: not passed on.
+        code = str(exc.detail.get("code", exc.default_code))
+        message = str(exc.detail.get("detail", exc.default_detail))
+        details = {}
     else:
         code = exc.get_codes()  # e.g. "not_found", "conflict"
         message = str(exc.detail)

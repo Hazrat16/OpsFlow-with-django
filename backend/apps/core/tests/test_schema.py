@@ -78,3 +78,23 @@ def test_schema_and_docs_are_served_without_login(api_client):
     assert response.status_code == 200
     assert SERVICES in response.json()["paths"]
     assert api_client.get("/api/docs/").status_code == 200
+
+
+def test_jwt_is_documented(schema):
+    scheme = schema["components"]["securitySchemes"]["jwtAuth"]
+    assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
+    # Org endpoints require it; login and register don't.
+    assert {"jwtAuth": []} in schema["paths"][SERVICES]["get"]["security"]
+    login = schema["paths"]["/api/v1/auth/token/"]["post"]
+    assert {"jwtAuth": []} not in login.get("security", [])
+
+
+def test_role_enums_have_stable_names(schema):
+    components = schema["components"]["schemas"]
+    assert components["MembershipRoleEnum"]["enum"] == [
+        "owner",
+        "admin",
+        "responder",
+        "viewer",
+    ]
+    assert "owner" not in components["InvitationRoleEnum"]["enum"]

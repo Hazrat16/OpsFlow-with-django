@@ -11,6 +11,7 @@ from django.urls import reverse
 from rest_framework import exceptions
 
 from apps.core.exceptions import Conflict, api_exception_handler
+from apps.organizations.models import Membership
 from apps.organizations.tests.factories import MembershipFactory
 from apps.services.tests.factories import ServiceFactory
 
@@ -70,7 +71,7 @@ class TestHandlerUnit:
 class TestEnvelopeOverHTTP:
     @pytest.fixture
     def member(self):
-        return MembershipFactory()
+        return MembershipFactory(role=Membership.Role.ADMIN)
 
     @pytest.fixture
     def url(self, member):
@@ -94,10 +95,30 @@ class TestEnvelopeOverHTTP:
         assert response.status_code == 400
         assert envelope(response)["code"] == "parse_error"
 
-    def test_403_anonymous(self, api_client, url):
+    def test_401_anonymous(self, api_client, url):
         response = api_client.get(url)
-        assert response.status_code == 403
+        assert response.status_code == 401
         assert envelope(response)["code"] == "not_authenticated"
+
+    def test_401_bad_token_hides_token_internals(self, api_client, url):
+        # simplejwt's detail is a dict with a "messages" list describing the
+        # token; the envelope keeps only code + message.
+        api_client.credentials(HTTP_AUTHORIZATION="Bearer not.a.jwt")
+        response = api_client.get(url)
+        assert response.status_code == 401
+        error = envelope(response)
+        assert error["code"] == "token_not_valid"
+        assert error["details"] == {}
+        assert "messages" not in response.content.decode()
+
+    def test_403_role_too_low(self, api_client, member, url):
+        viewer = MembershipFactory(
+            organization=member.organization, role=Membership.Role.VIEWER
+        )
+        api_client.force_authenticate(viewer.user)
+        response = api_client.post(url, {"name": "X"})
+        assert response.status_code == 403
+        assert envelope(response)["code"] == "permission_denied"
 
     def test_404_does_not_name_the_model(self, client):
         response = client.get("/api/v1/orgs/nope/services/")

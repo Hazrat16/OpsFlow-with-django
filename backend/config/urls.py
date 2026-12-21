@@ -2,9 +2,20 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.accounts.views import MeView
+from apps.organizations.views import AcceptInvitationView
+
 # Version in the URL: a breaking change becomes /api/v2/ while v1 keeps working.
 api_v1 = [
-    path("orgs/<slug:org_slug>/services/", include("apps.services.urls")),
+    path("auth/", include("apps.accounts.urls")),
+    path("me/", MeView.as_view(), name="me"),
+    # Everything tenant-owned lives under orgs/<org_slug>/ (see that urls.py).
+    path("orgs/", include("apps.organizations.urls")),
+    path(
+        "invitations/accept/",
+        AcceptInvitationView.as_view(),
+        name="invitation-accept",
+    ),
 ]
 
 urlpatterns = [

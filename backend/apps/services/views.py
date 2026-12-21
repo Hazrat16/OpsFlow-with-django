@@ -6,20 +6,20 @@ ModelViewSet supplies list / create / retrieve / update / destroy; what's
 here is only what is specific to this resource.
 """
 
-from functools import cached_property
-
 from django.db.models import RestrictedError
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
 
 from apps.core.exceptions import Conflict
 from apps.core.schema import COMMON_ERRORS, error
-from apps.organizations.selectors import get_org_for_member
+from apps.organizations.models import Membership
+from apps.organizations.tenancy import OrgScopedMixin
 
 from .filters import ServiceFilter
 from .models import Service
 from .serializers import ServiceSerializer
 
+Role = Membership.Role
 INVALID = {400: error("Invalid input; see error.details.")}
 
 
@@ -41,10 +41,16 @@ INVALID = {400: error("Invalid input; see error.details.")}
         }
     ),
 )
-class ServiceViewSet(viewsets.ModelViewSet):
+class ServiceViewSet(OrgScopedMixin, viewsets.ModelViewSet):
     """/api/v1/orgs/<org_slug>/services/[<id>/]"""
 
     serializer_class = ServiceSerializer
+    # OrgScopedMixin filters this to the URL's org (the tenant boundary),
+    # resolves the caller's membership, and passes the org to the serializer.
+    queryset = Service.objects.all()
+    # RBAC (PLAN.md §3): everyone reads; admins and owners manage services.
+    read_role = Role.VIEWER
+    write_role = Role.ADMIN
     # No PUT: full replacement adds nothing over PATCH for this resource.
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     # Used by the router: <uuid:pk> in the URL, so "abc" is a 404 before
@@ -57,28 +63,6 @@ class ServiceViewSet(viewsets.ModelViewSet):
     search_fields = ["name", "slug"]  # ?search=pay  (icontains, OR-ed)
     ordering_fields = ["name", "created_at"]  # ?ordering=-created_at
     ordering = ["name"]  # default; "id" is appended (core.filters)
-
-    @cached_property
-    def organization(self):
-        # A view instance lives for exactly one request, so caching here
-        # means one membership query per request, however often it's used.
-        # self.kwargs holds the URL kwargs, including org_slug from the prefix.
-        return get_org_for_member(self.kwargs["org_slug"], self.request.user)
-
-    def get_queryset(self):
-        if getattr(self, "swagger_fake_view", False):
-            # drf-spectacular calls this while generating the schema, with no
-            # real request or org; it only needs the model.
-            return Service.objects.none()
-        # The tenant boundary. list() uses this, and so does get_object(),
-        # which filters it by pk: a service from another org is a 404.
-        return Service.objects.filter(organization=self.organization)
-
-    def get_serializer_context(self):
-        context = super().get_serializer_context()
-        if not getattr(self, "swagger_fake_view", False):
-            context["organization"] = self.organization  # validate() needs it
-        return context
 
     def perform_create(self, serializer):
         # Hook called by create() after validation: the org comes from the URL.

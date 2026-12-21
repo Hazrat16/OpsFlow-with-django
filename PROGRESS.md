@@ -11,8 +11,8 @@ Updated at the end of every session.
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
 | 2 | Project architecture, models, ORM, migrations, admin | ✅ Done (Step 2.6 ORM exercises still open for the user) |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ✅ Done (2026-12-21) |
-| 4 | JWT, custom user, org isolation, RBAC | ⬜ Next: Step 4.1 (register, JWT, `/me`) |
-| 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
+| 4 | JWT, custom user, org isolation, RBAC | ✅ Done (2026-12-21) |
+| 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ Next: Step 5.1 |
 | 6 | Redis, Celery, background jobs, escalation | ⬜ |
 | 7 | Channels + WebSockets | ⬜ |
 | 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ |
@@ -46,6 +46,12 @@ Updated at the end of every session.
 | 023 | 2026-12-21 | One error envelope `{"error": {code, message, details}}` from a custom `EXCEPTION_HANDLER`. `code` is DRF's error code (stable, for clients); validation details are field → [messages]. Django's `Http404`/`PermissionDenied` are replaced by generic ones (no model names). Non-API exceptions are left to Django (logged, bare 500) | The frontend switches on `code`, not on wording. Swallowing unknown exceptions into a JSON 500 would hide them from logging |
 | 024 | 2026-12-21 | Cursor pagination by default (`{next, previous, results}`, page_size 50, max 100); filters are django-filter + SearchFilter + our `OrderingFilter` (always appends `id`); views list `ordering_fields` explicitly; booleans use `StrictBooleanFilter` (400 on unknown values) | Offsets shift as incidents arrive; cursors don't, and need no COUNT. Ties need a unique last sort key or pages repeat/skip rows. django-filter's BooleanFilter silently ignores typos |
 | 025 | 2026-12-21 | OpenAPI 3 via drf-spectacular at `/api/schema/` + Swagger UI at `/api/docs/`, public (`AllowAny`); `COMPONENT_SPLIT_REQUEST`; error responses documented with `extend_schema_view`; a test runs `spectacular --validate --fail-on-warn` | The schema describes endpoints, not data, and the frontend generates TS types from it (F0). Split components make read-only fields absent from request types. Fail-on-warn keeps "unknown type" out of the contract |
+| 026 | 2026-12-21 | JWT (simplejwt): access 15 min, refresh 7 days, **rotation + blacklist** (a refresh token is single-use), logout blacklists the refresh token. JWT first in the auth classes (anonymous → 401 + `WWW-Authenticate: Bearer`); SessionAuthentication kept for the browsable API / Swagger after admin login. Signing key = SECRET_KEY | Short access tokens limit what a stolen one can do (they can't be revoked); rotation means a stolen refresh token dies the next time either party uses it. Browser storage is the BFF's job (PLAN §6) |
+| 027 | 2026-12-21 | `ScopedRateThrottle` only on `throttle_scope = "auth"` views (register, token, refresh, logout, invitation accept), 20/min per client, in the cache. Login errors are identical for unknown email and wrong password | Brute-force and enumeration protection where it matters, without rate-limiting normal API use. Registration still reveals "email taken" (accepted; throttled) |
+| 028 | 2026-12-21 | Tenancy: `OrgScopedMixin` resolves `<org_slug>` + user → `Membership` (1 query, cached) and scopes `get_queryset()`. Non-member → 404, role too low → 403, anonymous → 401 (permission order: IsAuthenticated, then HasOrgRole) | One place for the tenant boundary; every org endpoint gets it by inheritance. A member already knows the org exists, so 403 leaks nothing |
+| 029 | 2026-12-21 | RBAC = role hierarchy (`ROLE_RANK`: viewer < responder < admin < owner); views declare `read_role` / `write_role` / `method_roles`. Rules that depend on the *target* (admins can't touch owners, last owner) live in `organizations/services.py`, which raises DRF exceptions for now | The §3 matrix is a hierarchy, so a rank comparison expresses it. Object rules need data the permission class doesn't have. Domain errors decoupled from DRF can come in Phase 5 if a non-HTTP caller needs them |
+| 030 | 2026-12-21 | "An org always has an owner": changing/removing an owner locks the org's owner rows (`select_for_update`) and checks the locked set | Without the lock, two owners demoting each other concurrently both see 2 owners. Tested with two real threads; the test fails 5/5 without the lock |
+| 031 | 2026-12-21 | Invitations: 256-bit `secrets.token_urlsafe`, only its SHA-256 stored; one pending invite per (org, email) as a partial unique index; email sent via `transaction.on_commit`; token in the link's `#fragment`; accept locks the invitation row (`of=("self",)`), checks used (409) / expired (410) / email match (403, address not revealed) / already member (409). Owners can't be invited | A DB leak can't be turned into memberships; random tokens need no slow hash; fragments never reach server logs; on_commit means no email for a rolled-back invite |
 
 ## Session log
 
@@ -79,6 +85,12 @@ Updated at the end of every session.
 - Dropped Django's automatic index on `Membership.organization_id` (`db_index=False`): the unique (organization_id, user_id) index starts with that column, so it already serves those lookups
 - Checked every N+1 test by breaking the code it guards and watching it fail
 - Step 2.4 follow-up questions answered by Claude at user's request
+
+### Session 8 — 2026-12-21
+- User asked for all of Phase 4 at once: Steps 4.1–4.6 done (ADR 026–031). 344 tests, schema clean
+- Breaking: anonymous API requests are 401 (were 403); services writes need admin (Phase 3 tests now act as admin)
+- Every new guarantee was checked by breaking it (9 mutations: row lock, admin-can't-make-owner, tenant filter, permission order, atomic org create, on_commit email, annotate/filter order, invite expiry, invite email match); each was caught by the test named for it
+- Found: spectacular needed ENUM_NAME_OVERRIDES for two `role` enums, and a fake-view guard on the org list; simplejwt's dict-shaped error detail needed handling in the envelope (its `messages` aren't passed on)
 
 ### Session 7 — 2026-12-21
 - User asked to finish Phase 3 in one go: Steps 3.3–3.5 done (ADR 022–025). 166 tests; schema validates with no warnings
@@ -115,7 +127,8 @@ Updated at the end of every session.
 - [x] **Phase 3 · Step 3.3:** validation: derived slug, open-incident deactivation rule, race backstop
 - [x] **Phase 3 · Step 3.4:** error envelope, cursor pagination, filtering / search / ordering
 - [x] **Phase 3 · Step 3.5:** OpenAPI schema + Swagger UI, schema check test (166 total)
-- [ ] **Phase 4 · Step 4.1:** register, JWT obtain/refresh/logout, `/me`
+- [x] **Phase 4 · Steps 4.1–4.6:** auth (JWT), orgs, tenancy mixin, RBAC matrix, invitations, services retrofit (344 total)
+- [ ] **Phase 5 · Step 5.1:** see PLAN.md §5 (incident lifecycle). Note: assignee must be a member of the org (ADR 029 service layer)
 - [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews
