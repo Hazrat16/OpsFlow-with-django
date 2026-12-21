@@ -21,7 +21,7 @@ docker compose up -d --wait             # Postgres :5432 and Redis :6379 (localh
 cd backend
 uv sync                                 # Python 3.13 + dependencies
 uv run python manage.py migrate
-uv run python manage.py runserver       # http://127.0.0.1:8000  (API docs: /api/docs/)
+uv run python manage.py runserver       # http://127.0.0.1:8000, HTTP + WebSockets (API docs: /api/docs/)
 uv run pytest                           # tests run tasks inline; one test uses the real Redis
 ```
 
@@ -67,3 +67,19 @@ policy (`POST $API/orgs/acme/escalation-policies/` with
 link it to the service (`PATCH .../services/<id>/ {"escalation_policy": "<policy id>"}`),
 then create an incident. The page arrives at once; the next level after 1 minute
 unless you acknowledge. Your in-app inbox: `GET $API/orgs/acme/notifications/`.
+
+### Live updates (WebSocket)
+
+A browser can't put a JWT on a WebSocket, so it asks for a one-time ticket first:
+
+```bash
+curl -s -X POST $API/orgs/acme/ws-ticket/ -H "Authorization: Bearer $ACCESS"
+# {"ticket": "...", "expires_at": "...", "path": "/ws/orgs/acme/"}
+```
+
+Then connect to `ws://127.0.0.1:8000/ws/orgs/acme/?ticket=<ticket>` within 30
+seconds, from an allowed Origin (`WS_ALLOWED_ORIGINS`, default `FRONTEND_URL`).
+Every incident change in the org arrives as
+`{"type": "incident.event", "incident": {...}, "event": {...}}`. A ticket works
+once; get a new one for each reconnect. Close code 4403 means the user lost
+access (removed from the org or deactivated).

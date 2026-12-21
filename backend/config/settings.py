@@ -40,6 +40,10 @@ ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 # Application definition
 
 DJANGO_APPS = [
+    # First, so `manage.py runserver` is Daphne's ASGI server (HTTP and
+    # WebSockets) instead of Django's WSGI-only one. Dev server only; Phase 8
+    # serves production with uvicorn workers.
+    "daphne",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -63,6 +67,7 @@ LOCAL_APPS = [
     "apps.schedules",
     "apps.escalation",
     "apps.notifications",
+    "apps.realtime",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -97,6 +102,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"  # HTTP + WebSockets (Phase 7)
 
 
 # Database
@@ -146,7 +152,10 @@ REST_FRAMEWORK = {
     # invitation accept: the endpoints worth brute-forcing). Counters live in
     # the cache: per-process memory now, Redis in Phase 6.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
-    "DEFAULT_THROTTLE_RATES": {"auth": env("AUTH_THROTTLE_RATE", default="20/min")},
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": env("AUTH_THROTTLE_RATE", default="20/min"),
+        "ws_ticket": env("WS_TICKET_THROTTLE_RATE", default="30/min"),
+    },
 }
 
 # JWT (Phase 4.1). Short-lived access tokens; long-lived refresh tokens that
@@ -290,4 +299,31 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.accounts.tasks.flush_expired_tokens",
         "schedule": crontab(hour=3, minute=30),
     },
+    "delete-used-ws-tickets": {
+        "task": "apps.realtime.tasks.delete_old_tickets",
+        "schedule": crontab(hour=3, minute=45),
+    },
 }
+
+
+# Channels (WebSockets)
+# https://channels.readthedocs.io/
+#
+# The channel layer carries messages *between processes*: a request handled
+# by one server process calls group_send("org.<id>", ...), and every process
+# holding a WebSocket in that group receives it. Redis DB 1, apart from
+# Celery's queue in DB 0.
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [env("CHANNEL_LAYER_URL", default="redis://localhost:6379/1")]
+        },
+    },
+}
+# A WebSocket ticket is good for one connection, within this time.
+WS_TICKET_TTL = timedelta(seconds=30)
+# Pages allowed to open a WebSocket (the Origin header). The browser always
+# sends it on a WebSocket handshake, and a page can't fake it. Defence in
+# depth: a ticket is needed anyway, and no cookie authenticates a socket.
+WS_ALLOWED_ORIGINS = env.list("WS_ALLOWED_ORIGINS", default=[FRONTEND_URL])

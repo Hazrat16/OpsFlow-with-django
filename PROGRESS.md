@@ -14,8 +14,8 @@ Updated at the end of every session.
 | 4 | JWT, custom user, org isolation, RBAC | ✅ Done (2026-12-21) |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ✅ Done (2026-12-21) |
 | 6 | Redis, Celery, background jobs, escalation | ✅ Done (2026-12-21) |
-| 7 | Channels + WebSockets | ⬜ Next: Step 7.1 |
-| 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ |
+| 7 | Channels + WebSockets | ✅ Done (2026-12-21) |
+| 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ Next: Step 8.1 |
 
 ## Architectural decisions (ADR log)
 
@@ -66,8 +66,19 @@ Updated at the end of every session.
 | 043 | 2026-12-21 | Notifications: one row per (reason, user, channel) with a **unique idempotency key**; in-app rows are "sent" on insert; email rows are sent by a task that locks the row and sends only if pending; retries with backoff 30 s → 8 min, 5 retries, then `failed`. Inbox API per user per org (`?unread=`, `read`, `read-all`) | get_or_create on a unique key is idempotent and race-safe. Email can't be exactly-once (crash after SMTP accepted); the lock + status check keeps the window tiny |
 | 044 | 2026-12-21 | Beat (static `CELERY_BEAT_SCHEDULE`, run exactly one beat): overdue-escalation sweep (60 s); nightly: delete expired invitations, purge notifications > 90 days, flush expired JWTs | No DB-backed scheduler needed yet. Test checks every entry names a registered task |
 | 045 | 2026-12-21 | `organizations.services.require_responders(org, ids)`: one rule ("responder+ member of this org", same message for unknown accounts) for assignees, rotations, overrides and escalation targets | One place for "who may be put on duty" |
+| 046 | 2026-12-21 | ASGI via Channels: `ProtocolTypeRouter` (HTTP → Django as before; WebSocket → `OriginValidator` → `TicketAuthMiddleware` → `URLRouter` → consumer). `daphne` first in INSTALLED_APPS so `runserver` serves both (dev only). Redis channel layer on DB 1 (Celery uses DB 0); tests use the in-memory layer, plus one test on real Redis | One process type serves HTTP and WS. The layer is what lets a request in one process reach sockets in another |
+| 047 | 2026-12-21 | WebSocket auth by **single-use ticket**: `POST /orgs/{org}/ws-ticket/` (viewer+, throttled 30/min) → 256-bit token, SHA-256 stored, 30 s TTL, bound to user + org. Redeemed by one conditional `UPDATE ... WHERE used_at IS NULL AND expires_at > now` (rowcount 1 wins; 10-thread test). On connect the consumer re-checks: ticket org = URL org, user active, still a member. Every failure is the same handshake rejection (403) | Browsers can't send headers on a WS; a JWT in the URL ends up in logs and stays valid 15 min. A logged ticket is already used. The UPDATE is the check and the use at once: no race, no lock |
+| 048 | 2026-12-21 | Origin allow-list for sockets (`WS_ALLOWED_ORIGINS`, default FRONTEND_URL), checked before the ticket is redeemed | Defence in depth against cross-site WebSocket hijacking; tickets already stop it since no cookie authenticates a socket |
+| 049 | 2026-12-21 | Broadcast: a `post_save` receiver on `IncidentEvent` queues `on_commit(..., robust=True)` → `group_send("org.<id>", {"incident": <REST shape>, "event": <REST shape>})`. Payload rendered with DRF's JSONRenderer (exactly the REST JSON). Signals here, not service calls | Events come from services *and* the engine; the model hook catches all, and incidents don't depend on realtime. After commit: nothing for rolled-back work. robust: a Redis outage is logged, the committed change still returns 200 |
+| 050 | 2026-12-21 | Revocation: sockets also join `user.<id>`; deleting a Membership (any path, incl. cascades) or deactivating a user sends `session.revoke` → close code 4403 (only that org's socket, or all for deactivation) | A socket outlives the ticket; without this a removed member keeps receiving incidents |
 
 ## Session log
+
+### Session 11 — 2026-12-21
+- User asked for all of Phase 7 at once: Steps 7.1–7.3 done (ADR 046–050). 747 tests; ruff, migrations and schema clean
+- New: ASGI app (HTTP + WS), `POST /orgs/{org}/ws-ticket/`, `ws/orgs/{org}/` streaming incident events, revocation on membership removal / deactivation. Live smoke test: real Daphne server + Redis + `websockets` client received the event; a reused ticket got 403 (test data deleted afterwards)
+- Mutation checks, 11 in all (ticket reuse, expiry, ticket org, membership re-check, inactive user, broadcast before commit, robust=False, revoke scope, revoke signal, Origin check, ticket throttle): all caught
+- Found: `database_sync_to_async` closes a connection that's inside a transaction, so consumer tests need `django_db(transaction=True)` (a shared-connection shortcut I tried doesn't work); every event now queues a broadcast, which broke a test that asserted "no on_commit callbacks at all"
 
 ### Session 10 — 2026-12-21
 - User asked for all of Phase 6 at once: Steps 6.1–6.6 done (ADR 039–045). 704 tests; ruff, migrations and schema clean; Redis added to Compose; worker and beat boot
@@ -156,8 +167,9 @@ Updated at the end of every session.
 - [x] **Phase 4 · Steps 4.1–4.6:** auth (JWT), orgs, tenancy mixin, RBAC matrix, invitations, services retrofit (344 total)
 - [x] **Phase 5 · Steps 5.1–5.5:** numbering, state machine, timeline + comments, query optimisation, analytics (501 total)
 - [x] **Phase 6 · Steps 6.1–6.6:** Celery + Redis, schedules, escalation policies, engine, notifications, beat (704 total)
-- [ ] **Phase 7 · Step 7.1:** Channels (see PLAN.md §5)
-- [ ] Frontend F0–F3 are unblocked (F3 = schedules, escalation editor, inbox)
+- [x] **Phase 7 · Steps 7.1–7.3:** ASGI + Channels, WS tickets, live incident events (747 total)
+- [ ] **Phase 8 · Step 8.1:** production readiness (see PLAN.md §5)
+- [ ] Frontend F0–F4 are unblocked (F4 = live updates over the WebSocket)
 - [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews

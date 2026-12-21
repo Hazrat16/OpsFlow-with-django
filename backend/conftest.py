@@ -30,3 +30,14 @@ def _celery_eager():
 
     app.conf.update(task_always_eager=True, task_eager_propagates=True)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_channel_layer(settings):
+    """WebSocket groups live in process memory during tests: no Redis.
+    Changing the setting makes Channels drop its cached layer, so each test
+    starts with empty groups. (apps/realtime/tests checks the Redis layer
+    once, separately.)"""
+    settings.CHANNEL_LAYERS = {
+        "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+    }

@@ -4,6 +4,9 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
     "celery[redis]>=5.5",
+    "channels>=4.3",
+    "channels-redis>=4.3",
+    "daphne>=4.2",
     "django>=6.1,<6.2",
     "django-environ>=0.12",
     "django-filter>=26.2",

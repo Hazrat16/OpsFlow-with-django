@@ -131,7 +131,8 @@ GET|POST        .../incidents/{number}/comments/
 GET             .../incidents/{number}/timeline/
 GET             /api/v1/orgs/{org}/notifications/    POST .../{id}/read/  POST .../read-all/
 GET             /api/v1/orgs/{org}/analytics/summary/?since=&until=&tz=
-WS              /ws/orgs/{org}/
+POST            /api/v1/orgs/{org}/ws-ticket/        → single-use ticket (30 s)
+WS              /ws/orgs/{org}/?ticket=
 ```
 Errors use one envelope everywhere:
 `{"error": {"code": "...", "message": "...", "details": {...}}}`

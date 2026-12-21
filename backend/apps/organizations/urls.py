@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import SimpleRouter
 
 from apps.incidents.views import AnalyticsSummaryView
+from apps.realtime.views import WebSocketTicketView
 
 from . import views
 
@@ -25,6 +26,7 @@ urlpatterns = [
     path("<slug:org_slug>/schedules/", include("apps.schedules.urls")),
     path("<slug:org_slug>/escalation-policies/", include("apps.escalation.urls")),
     path("<slug:org_slug>/notifications/", include("apps.notifications.urls")),
+    path("<slug:org_slug>/ws-ticket/", WebSocketTicketView.as_view(), name="ws-ticket"),
     path(
         "<slug:org_slug>/analytics/summary/",
         AnalyticsSummaryView.as_view(),

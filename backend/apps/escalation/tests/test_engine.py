@@ -92,7 +92,10 @@ class TestStart:
         with django_capture_on_commit_callbacks() as callbacks:
             incident = trigger(ServiceFactory(organization=org))
         assert incident.next_escalation_at is None
-        assert callbacks == []
+        # (the "triggered" event's live broadcast is queued, nothing else)
+        assert not [
+            c for c in callbacks if getattr(c, "func", None) == engine.escalate.delay
+        ]
 
 
 # -- one step ------------------------------------------------------------------------

@@ -313,6 +313,8 @@ ENDPOINTS = [
         None,
         Role.VIEWER,
     ),
+    # -- Phase 7 --
+    ("ws-ticket", "post", lambda w: url("ws-ticket", w), None, Role.VIEWER),
 ]
 ENDPOINT_PARAMS = [pytest.param(*e[1:], id=e[0]) for e in ENDPOINTS]
 
