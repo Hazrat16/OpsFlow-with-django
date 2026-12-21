@@ -98,3 +98,32 @@ def test_role_enums_have_stable_names(schema):
         "viewer",
     ]
     assert "owner" not in components["InvitationRoleEnum"]["enum"]
+
+
+def test_incident_enums_have_stable_names(schema):
+    # The frontend's generated types import these names; "StatusEnum" or
+    # "KindEnum" would be renamed the day another model gets a status.
+    components = schema["components"]["schemas"]
+    assert components["IncidentStatusEnum"]["enum"] == [
+        "triggered",
+        "acknowledged",
+        "resolved",
+    ]
+    assert components["IncidentSeverityEnum"]["enum"] == [
+        "sev1",
+        "sev2",
+        "sev3",
+        "sev4",
+    ]
+    assert "commented" in components["IncidentEventKindEnum"]["enum"]
+    assert not {"StatusEnum", "SeverityEnum", "KindEnum"} & set(components)
+
+
+def test_incident_actions_are_documented(schema):
+    base = "/api/v1/orgs/{org_slug}/incidents/{number}/"
+    ack = schema["paths"][base + "acknowledge/"]["post"]
+    assert ack["responses"]["409"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ErrorResponse"
+    }
+    assert "requestBody" not in ack  # no body to send
+    assert set(schema["paths"][base]) == {"get", "patch"}  # no put, no delete

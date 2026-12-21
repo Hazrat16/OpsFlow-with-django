@@ -12,8 +12,8 @@ Updated at the end of every session.
 | 2 | Project architecture, models, ORM, migrations, admin | ✅ Done (Step 2.6 ORM exercises still open for the user) |
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ✅ Done (2026-12-21) |
 | 4 | JWT, custom user, org isolation, RBAC | ✅ Done (2026-12-21) |
-| 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ Next: Step 5.1 |
-| 6 | Redis, Celery, background jobs, escalation | ⬜ |
+| 5 | Incident lifecycle, transactions, audit log, query optimization | ✅ Done (2026-12-21) |
+| 6 | Redis, Celery, background jobs, escalation | ⬜ Next: Step 6.1 |
 | 7 | Channels + WebSockets | ⬜ |
 | 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ |
 
@@ -52,8 +52,21 @@ Updated at the end of every session.
 | 029 | 2026-12-21 | RBAC = role hierarchy (`ROLE_RANK`: viewer < responder < admin < owner); views declare `read_role` / `write_role` / `method_roles`. Rules that depend on the *target* (admins can't touch owners, last owner) live in `organizations/services.py`, which raises DRF exceptions for now | The §3 matrix is a hierarchy, so a rank comparison expresses it. Object rules need data the permission class doesn't have. Domain errors decoupled from DRF can come in Phase 5 if a non-HTTP caller needs them |
 | 030 | 2026-12-21 | "An org always has an owner": changing/removing an owner locks the org's owner rows (`select_for_update`) and checks the locked set | Without the lock, two owners demoting each other concurrently both see 2 owners. Tested with two real threads; the test fails 5/5 without the lock |
 | 031 | 2026-12-21 | Invitations: 256-bit `secrets.token_urlsafe`, only its SHA-256 stored; one pending invite per (org, email) as a partial unique index; email sent via `transaction.on_commit`; token in the link's `#fragment`; accept locks the invitation row (`of=("self",)`), checks used (409) / expired (410) / email match (403, address not revealed) / already member (409). Owners can't be invited | A DB leak can't be turned into memberships; random tokens need no slow hash; fragments never reach server logs; on_commit means no email for a rolled-back invite |
+| 032 | 2026-12-21 | Per-org incident numbers from `Organization.incident_counter`, incremented with `UPDATE ... SET incident_counter = incident_counter + 1` (an `F()` expression) inside the create transaction, then read back. Refuses to run outside `atomic()`. Migration backfills counters from existing incidents | The UPDATE takes the org row lock, so concurrent creates queue instead of reading the same `MAX(number)`. Same transaction as the INSERT: a failed create doesn't burn a number. 8-thread test |
+| 033 | 2026-12-21 | Incident state machine as data (`TRANSITIONS` in `incidents/services.py`); illegal transition → `Conflict` code `invalid_transition` (409). Every change locks the incident row (`select_for_update(of=("self",))`) and decides on the locked copy. Status/timestamps are never request input. No DELETE for incidents; no reopen (yet) | The caller's copy can be stale; the lock makes "ack" exactly-once under concurrency (2-thread test). A table is easy to test exhaustively (3 states × 2 actions) |
+| 034 | 2026-12-21 | Timeline: `IncidentEvent` (kind + JSON `data`), written by the service in the **same transaction** as the change; no-ops write nothing. Append-only in Python (`save()` refuses updates) **and** in Postgres (BEFORE UPDATE trigger; only `actor → NULL`, i.e. a user delete, is allowed). `data` stores user **ids**, not emails. Comments are their own table (mutable text) plus a `commented` event | An editable audit log isn't one; the trigger covers `queryset.update()` and raw SQL. ids keep PII out of an immutable log |
+| 035 | 2026-12-21 | Incidents are addressed by per-org **number** in URLs (`/incidents/42/`); children (`comments/`, `timeline/`) are scoped through the incident (`OrgScopedMixin.organization_field = "incident__organization"` + lookup by org and number). Input and output serializers are separate; views call services | Numbers are what people paste in chat. The child lookup must include the org, or a member could write into another org's incident (test added after a mutation slipped through) |
+| 036 | 2026-12-21 | Assignee must be a responder+ member of the incident's org (service layer); the error is the same for "not a member" and "no such user". `?assignee=me|none|<id>`; repeatable `?status=`; bad filter values → 400 | Viewers can't act on incidents, so assigning one is a bug. Same message avoids account probing |
+| 037 | 2026-12-21 | Analytics `GET /orgs/{org}/analytics/summary/?since=&until=&tz=`: counts by status/severity/service, MTTA/MTTR (`Avg` of `ExpressionWrapper(end − triggered_at)`, NULLs skipped), daily counts (`TruncDate` in the caller's tz, gaps filled). 3 queries; range ≤ 366 days, default 30 | Computed in SQL regardless of row count. Day buckets depend on the viewer's timezone. MTTA counts only acknowledged incidents |
+| 038 | 2026-12-21 | Validation `details` are always field → list: the exception handler wraps service-layer `ValidationError({"field": "msg"})` strings | One shape for the frontend, whether the error came from a serializer or a service |
 
 ## Session log
+
+### Session 9 — 2026-12-21
+- User asked for all of Phase 5 at once: Steps 5.1–5.5 done (ADR 032–038). 501 tests; ruff, migrations and schema clean
+- New: incident create/list/detail/edit, acknowledge/resolve/assign, comments, timeline, analytics summary; RBAC matrix now covers 25 endpoints
+- Mutation checks, 12 in all (counter → Max+1, no row lock, no atomic, extra transition, assignee role, event save guard, child queryset filter, child org scope, select_related, analytics tenant filter, error-list normalisation, timeline 405). 11 were caught at once; **the child org scope was missed** (outsiders were already 404, members weren't tested) → test added, now caught
+- Found: service-layer `ValidationError`s gave `"msg"` where serializers give `["msg"]` (→ normalised, ADR 038); a role check runs before the 405, so read-only views set `write_role = VIEWER`; EXPLAIN for a 6-row timeline picks bitmap scan + sort (test asserts the index, not the shape)
 
 ### Session 1 — 2026-12-16
 - Assessed JS/TS → Python/Django skill transfer
@@ -121,14 +134,16 @@ Updated at the end of every session.
 - [x] **Phase 2 · Step 2.3:** `apps/core` BaseModel, `apps/organizations` Organization + Membership + admin, 23 new tests (45 total)
 - [x] **Phase 2 · Step 2.4:** `apps/services` + `apps/incidents` models, admin, 40 new tests (85 total)
 - [ ] Step 2.4 follow-up (user): questions + exercise, commit
-- [ ] Phase 5: `assignee` must be a member of the incident's org (needs a query, so it goes in the service layer)
+- [x] Phase 5: `assignee` must be a member of the incident's org (ADR 036)
 - [x] **Phase 3 · Step 3.1:** Services API (APIView): list/create/retrieve/patch/delete under `/api/v1/orgs/<slug>/services/`, 26 API tests (111 total)
 - [x] **Phase 3 · Step 3.2:** `ModelViewSet` + router, same tests green (113 total)
 - [x] **Phase 3 · Step 3.3:** validation: derived slug, open-incident deactivation rule, race backstop
 - [x] **Phase 3 · Step 3.4:** error envelope, cursor pagination, filtering / search / ordering
 - [x] **Phase 3 · Step 3.5:** OpenAPI schema + Swagger UI, schema check test (166 total)
 - [x] **Phase 4 · Steps 4.1–4.6:** auth (JWT), orgs, tenancy mixin, RBAC matrix, invitations, services retrofit (344 total)
-- [ ] **Phase 5 · Step 5.1:** see PLAN.md §5 (incident lifecycle). Note: assignee must be a member of the org (ADR 029 service layer)
+- [x] **Phase 5 · Steps 5.1–5.5:** numbering, state machine, timeline + comments, query optimisation, analytics (501 total)
+- [ ] **Phase 6 · Step 6.1:** Redis + Celery (see PLAN.md §5)
+- [ ] Frontend F0/F1/F2 are unblocked (F2 = incidents UI, needs Phase 5)
 - [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews

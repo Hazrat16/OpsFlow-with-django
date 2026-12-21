@@ -39,6 +39,19 @@ class TestHandlerUnit:
             "details": {"slug": ["Taken."]},
         }
 
+    def test_field_error_given_as_a_string_becomes_a_list(self):
+        # What a service layer raises: ValidationError({"field": "msg"}).
+        _, error = self.handle(
+            exceptions.ValidationError({"email": "Already a member."})
+        )
+        assert error["details"] == {"email": ["Already a member."]}
+
+    def test_nested_errors_are_left_alone(self):
+        _, error = self.handle(
+            exceptions.ValidationError({"user": {"email": ["Bad."]}})
+        )
+        assert error["details"] == {"user": {"email": ["Bad."]}}
+
     def test_validation_error_without_a_field(self):
         _, error = self.handle(exceptions.ValidationError("Not allowed."))
         assert error["details"] == {"non_field_errors": ["Not allowed."]}

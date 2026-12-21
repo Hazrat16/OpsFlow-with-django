@@ -1,6 +1,8 @@
 from django.urls import include, path
 from rest_framework.routers import SimpleRouter
 
+from apps.incidents.views import AnalyticsSummaryView
+
 from . import views
 
 members = SimpleRouter(use_regex_path=False)
@@ -19,4 +21,10 @@ urlpatterns = [
     path("<slug:org_slug>/members/", include(members.urls)),
     path("<slug:org_slug>/invitations/", include(invitations.urls)),
     path("<slug:org_slug>/services/", include("apps.services.urls")),
+    path("<slug:org_slug>/incidents/", include("apps.incidents.urls")),
+    path(
+        "<slug:org_slug>/analytics/summary/",
+        AnalyticsSummaryView.as_view(),
+        name="analytics-summary",
+    ),
 ]

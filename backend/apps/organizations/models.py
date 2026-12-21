@@ -19,6 +19,10 @@ class Organization(BaseModel):
         through="Membership",
         related_name="organizations",
     )
+    # The last incident number handed out in this org (#1, #2...). Only
+    # apps.incidents.services.next_incident_number() changes it, with an
+    # atomic UPDATE ... SET incident_counter = incident_counter + 1.
+    incident_counter = models.PositiveIntegerField(default=0, editable=False)
 
     class Meta:
         ordering = ["name"]

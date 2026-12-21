@@ -40,6 +40,9 @@ class OrgScopedMixin:
     read_role: str = Role.VIEWER  # GET / HEAD / OPTIONS
     write_role: str = Role.ADMIN  # POST / PATCH / PUT / DELETE
     method_roles: dict[str, str] = {}  # per-method overrides, e.g. {"DELETE": OWNER}
+    # The lookup from the queryset's model to its org. Models without their
+    # own organization column go through a parent: "incident__organization".
+    organization_field: str = "organization"
 
     def get_required_role(self) -> str:
         method = self.request.method
@@ -72,7 +75,7 @@ class OrgScopedMixin:
         if self.is_schema_generation:
             return queryset.none()
         # The tenant filter. Lists and get_object() both read from here.
-        return queryset.filter(organization=self.organization)
+        return queryset.filter(**{self.organization_field: self.organization})
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

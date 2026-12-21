@@ -180,6 +180,9 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "MembershipRoleEnum": "apps.organizations.models.MembershipRole",
         "InvitationRoleEnum": "apps.organizations.models.INVITABLE_ROLES",
+        "IncidentStatusEnum": "apps.incidents.models.IncidentStatus",
+        "IncidentSeverityEnum": "apps.incidents.models.IncidentSeverity",
+        "IncidentEventKindEnum": "apps.incidents.models.IncidentEventKind",
     },
 }
 

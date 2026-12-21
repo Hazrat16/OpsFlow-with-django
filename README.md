@@ -38,6 +38,15 @@ ACCESS=$(curl -s -X POST $API/auth/token/ -H 'Content-Type: application/json' \
 curl -s -X POST $API/orgs/ -H "Authorization: Bearer $ACCESS" \
   -H 'Content-Type: application/json' -d '{"name": "Acme"}'
 curl -s $API/orgs/acme/services/ -H "Authorization: Bearer $ACCESS"
+
+# An incident: create a service, report #1 on it, acknowledge it, read its timeline
+SERVICE=$(curl -s -X POST $API/orgs/acme/services/ -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' -d '{"name": "Payments API"}' | jq -r .id)
+curl -s -X POST $API/orgs/acme/incidents/ -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' -d "{\"service\": \"$SERVICE\", \"title\": \"Checkout 500s\", \"severity\": \"sev1\"}"
+curl -s -X POST $API/orgs/acme/incidents/1/acknowledge/ -H "Authorization: Bearer $ACCESS"
+curl -s $API/orgs/acme/incidents/1/timeline/ -H "Authorization: Bearer $ACCESS"
+curl -s "$API/orgs/acme/analytics/summary/?tz=Europe/Berlin" -H "Authorization: Bearer $ACCESS"
 ```
 
 Invitation emails are printed to the runserver console (console email backend).

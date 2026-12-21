@@ -3,6 +3,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from apps.incidents import services
 from apps.services.tests.factories import ServiceFactory
 
 from .factories import IncidentFactory
@@ -20,7 +21,6 @@ def _count_queries(client, url):
     "url_name",
     [
         "admin:incidents_incident_changelist",
-        "admin:incidents_incident_add",
         "admin:services_service_changelist",
         "admin:services_service_add",
     ],
@@ -30,9 +30,28 @@ def test_admin_pages_load(admin_client, url_name):
 
 
 def test_incident_change_page_loads(admin_client):
+    incident = services.add_comment(
+        incident=IncidentFactory(), author=None, body="hello"
+    ).incident  # so both inlines have a row
+    url = reverse("admin:incidents_incident_change", args=[incident.pk])
+    response = admin_client.get(url)
+    assert response.status_code == 200
+    assert b"commented" in response.content  # the timeline inline
+
+
+def test_incidents_cant_be_added_in_admin(admin_client):
+    # Only services.create_incident numbers incidents and writes the event.
+    url = reverse("admin:incidents_incident_add")
+    assert admin_client.get(url).status_code == 403
+
+
+def test_lifecycle_fields_are_read_only(admin_client):
     incident = IncidentFactory()
     url = reverse("admin:incidents_incident_change", args=[incident.pk])
-    assert admin_client.get(url).status_code == 200
+    form = admin_client.get(url).context["adminform"].form
+    assert "status" not in form.fields
+    assert "number" not in form.fields
+    assert "title" in form.fields  # a typo can still be fixed
 
 
 @pytest.mark.parametrize(

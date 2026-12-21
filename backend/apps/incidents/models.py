@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -24,7 +26,7 @@ class Incident(BaseModel):
     """A production problem on one service, moving through
     triggered → acknowledged → resolved (or triggered → resolved).
 
-    Status transitions are written by service-layer functions in Phase 5.
+    Status transitions happen only in apps/incidents/services.py.
     The constraints below make sure that even a buggy caller can't store an
     impossible state (e.g. "resolved" with no resolved_at).
     """
@@ -48,8 +50,8 @@ class Incident(BaseModel):
         on_delete=models.RESTRICT,
         related_name="incidents",
     )
-    # Human-friendly per-org number (#1, #2...). Assigned safely under
-    # concurrency in Phase 5.1; for now the caller provides it.
+    # Human-friendly per-org number (#1, #2...), also used in URLs:
+    # /orgs/acme/incidents/42/. Allocated by services.next_incident_number().
     number = models.PositiveIntegerField()
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -169,3 +171,113 @@ class Incident(BaseModel):
             raise ValidationError(
                 {"service": "Service belongs to a different organization."}
             )
+
+
+OPEN_STATUSES = (IncidentStatus.TRIGGERED, IncidentStatus.ACKNOWLEDGED)
+
+
+class IncidentEventKind(models.TextChoices):
+    TRIGGERED = "triggered", "Triggered"
+    ACKNOWLEDGED = "acknowledged", "Acknowledged"
+    RESOLVED = "resolved", "Resolved"
+    ASSIGNED = "assigned", "Assigned"
+    UPDATED = "updated", "Updated"
+    COMMENTED = "commented", "Commented"
+
+
+class IncidentEvent(models.Model):
+    """One line of an incident's timeline: who did what, when.
+
+    Append-only: an audit log you can edit is not an audit log. save()
+    refuses updates, and a Postgres trigger (migration 0002) rejects UPDATE
+    statements that bypass save(), such as queryset.update(). The one update
+    allowed is the one Django itself makes when a user is deleted:
+    actor → NULL (on_delete=SET_NULL).
+
+    No BaseModel: an append-only row has no updated_at.
+
+    `data` holds what is specific to the kind, e.g. for "assigned":
+    {"from": "<user id>" | null, "to": "<user id>" | null}. It stores ids, not
+    names or emails: the frontend resolves them from the member list, and a
+    deleted user's email doesn't live on forever in the log.
+    """
+
+    Kind = IncidentEventKind
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,  # deleting the org deletes everything
+        related_name="events",
+        db_index=False,  # covered by the (incident, created_at) index
+    )
+    # null = done by the system (escalation, Phase 6) or by a deleted user.
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",  # no user.incidentevent_set: nobody needs it
+    )
+    kind = models.CharField(max_length=20, choices=IncidentEventKind.choices)
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            # Timeline: WHERE incident_id = ? ORDER BY created_at
+            models.Index(
+                fields=["incident", "created_at"], name="incidents_event_timeline"
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=IncidentEventKind.values),
+                name="incidents_event_kind_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} on incident {self.incident_id}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise TypeError("IncidentEvent is append-only; create a new event instead.")
+        super().save(*args, **kwargs)
+
+
+class Comment(BaseModel):
+    """A note on an incident. Adding one also writes a "commented" event, so
+    the timeline shows who said something when; the text lives here."""
+
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name="comments",
+        db_index=False,  # covered by the (incident, created_at) index
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,  # the comment outlives its author's account
+        null=True,
+        related_name="+",
+    )
+    body = models.TextField()
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(
+                fields=["incident", "created_at"], name="incidents_comment_list"
+            ),
+        ]
+        constraints = [
+            # Serializers reject blank bodies too; this stops every other path.
+            models.CheckConstraint(
+                condition=~Q(body=""), name="incidents_comment_body_not_empty"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Comment on incident {self.incident_id}"

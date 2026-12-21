@@ -59,6 +59,13 @@ def api_exception_handler(exc, context):
         details = exc.detail
         if not isinstance(details, dict):  # ValidationError("msg") or a list
             details = {"non_field_errors": details}
+        # Serializers produce {"field": ["msg"]}; a service layer raising
+        # ValidationError({"field": "msg"}) produces a bare string. Clients
+        # get one shape: always a list per field.
+        details = {
+            field: errors if isinstance(errors, list | dict) else [errors]
+            for field, errors in details.items()
+        }
     elif isinstance(exc.detail, dict):
         # simplejwt's errors: {"detail": "...", "code": "...", "messages": [...]}.
         # "messages" describes the token's internals: not passed on.
