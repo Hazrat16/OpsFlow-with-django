@@ -10,7 +10,7 @@ Updated at the end of every session.
 |-------|-------|--------|
 | 1 | Python + Django fundamentals | ⏭️ Python track cut short after Lesson 1 (ADR 005) |
 | 2 | Project architecture, models, ORM, migrations, admin | ✅ Done (Step 2.6 ORM exercises still open for the user) |
-| 3 | DRF: serializers, views, viewsets, routers, validation, errors | 🟡 In progress — Step 3.2: ViewSet refactor |
+| 3 | DRF: serializers, views, viewsets, routers, validation, errors | 🟡 In progress — Step 3.3: validation |
 | 4 | JWT, custom user, org isolation, RBAC | ⬜ |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ⬜ |
 | 6 | Redis, Celery, background jobs, escalation | ⬜ |
@@ -41,6 +41,7 @@ Updated at the end of every session.
 | 018 | 2026-12-20 | DRF secure by default: `IsAuthenticated` globally, session auth until JWT (4.1), JSON-only parser, tests send JSON | DRF's default is `AllowAny`. With form data, a missing boolean silently becomes False (it's treated as an unchecked checkbox): this hit `is_active` in a test |
 | 019 | 2026-12-20 | Org comes from the URL only (`get_org_for_member` → 404 for non-members), objects are looked up by `(org, pk)`, and the serializer gets the org through `context` | Body fields like `organization` are ignored, so a client can't write into another tenant. A known foreign UUID is still a 404 |
 | 020 | 2026-12-20 | Serializers re-check DB constraints that users can trip (e.g. unique `(org, slug)`), and expected DB errors map to explicit status codes (`RestrictedError` → 409) | DRF never calls `full_clean()`, so model constraints surface as IntegrityError → 500 unless the serializer checks them first. The DB constraint still catches races |
+| 021 | 2026-12-20 | ViewSets + `SimpleRouter(use_regex_path=False)` for resource APIs; the tenant scope lives in `get_queryset()`, the org is a `cached_property` on the view; domain conflicts raise `apps.core.exceptions.Conflict` (409) | `get_queryset` is the single place both list and `get_object` read from, so cross-tenant 404s can't be forgotten per action. Path converters (`uuid`) kept from 3.1. No PUT (`http_method_names`). SimpleRouter, not DefaultRouter: no API-root page |
 
 ## Session log
 
@@ -77,6 +78,7 @@ Updated at the end of every session.
 
 ### Session 6 — 2026-12-20
 - User chose to solve the ORM exercises themselves, then asked to start Phase 3 with them still unsolved (kept as pending)
+- Step 3.2 done (ADR 021): ~70-line APIView → ~35-line ModelViewSet, all 26 API tests unchanged and green; +2 tests (PUT 405, non-UUID 404), 113 total. Checked that the PUT test fails without `http_method_names`
 - Step 3.1 done (ADR 018–020). Changed the plan: no unauthenticated endpoints even before Phase 4 (session auth + membership check)
 - Step 2.6 set up: `backend/exercises/` (outside pytest testpaths, so the main suite stays green). Checked against a private reference solution, and checked that naive N+1 versions fail. Corrected a wrong hint of mine: Meta.ordering hasn't affected GROUP BY since Django 3.1
 - Step 2.4 done: Service + Incident (ADR 014–017). Found: PROTECT would block org deletion (→ RESTRICT); an index test on a 1-row table gave a misleading plan (→ realistic data + ANALYZE); migrations regenerated in dependency order to get one 0001 per app
@@ -99,7 +101,8 @@ Updated at the end of every session.
 - [ ] Step 2.4 follow-up (user): questions + exercise, commit
 - [ ] Phase 5: `assignee` must be a member of the incident's org (needs a query, so it goes in the service layer)
 - [x] **Phase 3 · Step 3.1:** Services API (APIView): list/create/retrieve/patch/delete under `/api/v1/orgs/<slug>/services/`, 26 API tests (111 total)
-- [ ] **Phase 3 · Step 3.2:** refactor to `ModelViewSet` + router, same tests green
+- [x] **Phase 3 · Step 3.2:** `ModelViewSet` + router, same tests green (113 total)
+- [ ] **Phase 3 · Step 3.3:** validation (object-level `validate`, more rules) with 400 tests
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5

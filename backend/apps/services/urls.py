@@ -1,10 +1,15 @@
-from django.urls import path
+from rest_framework.routers import SimpleRouter
 
-from . import views
+from .views import ServiceViewSet
 
-# Mounted under /api/v1/orgs/<slug:org_slug>/services/ (see config/urls.py),
-# so every view receives `org_slug` as a keyword argument.
-urlpatterns = [
-    path("", views.ServiceListCreateView.as_view(), name="service-list"),
-    path("<uuid:pk>/", views.ServiceDetailView.as_view(), name="service-detail"),
-]
+# Mounted under /api/v1/orgs/<slug:org_slug>/services/ (see config/urls.py).
+# The router generates the same two URLs we wrote by hand in Step 3.1:
+#   ""            name="service-list"    GET → list,     POST → create
+#   "<uuid:pk>/"  name="service-detail"  GET → retrieve, PATCH → partial_update,
+#                                        DELETE → destroy
+# use_regex_path=False: Django path() syntax, so the viewset's
+# lookup_value_converter ("uuid") is used.
+router = SimpleRouter(use_regex_path=False)
+router.register("", ServiceViewSet, basename="service")
+
+urlpatterns = router.urls

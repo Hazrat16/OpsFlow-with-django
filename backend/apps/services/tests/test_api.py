@@ -196,3 +196,14 @@ class TestRetrieveUpdateDelete:
             "service-detail", kwargs={"org_slug": org.slug, "pk": uuid.uuid4()}
         )
         assert client.get(url).status_code == 404
+
+    def test_put_is_not_allowed(self, client, org):
+        # PATCH only (http_method_names on the viewset).
+        service = ServiceFactory(organization=org)
+        response = client.put(detail_url(service), {"name": "X", "slug": "x"})
+        assert response.status_code == 405
+
+    def test_non_uuid_id_is_404(self, client, org):
+        # The router's <uuid:pk> converter rejects it before the view runs.
+        url = list_url(org) + "not-a-uuid/"
+        assert client.get(url).status_code == 404

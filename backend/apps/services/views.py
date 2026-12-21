@@ -1,78 +1,60 @@
-"""Services API, written with plain APIView on purpose.
+"""Services API as a ModelViewSet.
 
-Every step is visible here: find the org, query, validate, save, choose the
-status code. Step 3.2 replaces these two classes with a ModelViewSet; compare
-the two to see exactly what a ViewSet does for you.
+The Step 3.1 version (two APIViews, ~70 lines) is in git:
+    git show 2d65e19:backend/apps/services/views.py
+Same behaviour, same tests. What's left here is only what is specific to
+this resource: which rows (get_queryset), where the org comes from, and
+what happens on delete. ModelViewSet supplies the list / create / retrieve /
+update / destroy plumbing.
 """
 
-from django.db.models import RestrictedError
-from django.shortcuts import get_object_or_404
-from rest_framework import status
-from rest_framework.response import Response
-from rest_framework.views import APIView
+from functools import cached_property
 
+from django.db.models import RestrictedError
+from rest_framework import viewsets
+
+from apps.core.exceptions import Conflict
 from apps.organizations.selectors import get_org_for_member
 
 from .models import Service
 from .serializers import ServiceSerializer
 
 
-class ServiceListCreateView(APIView):
-    """GET  /api/v1/orgs/<org_slug>/services/   list the org's services
-    POST /api/v1/orgs/<org_slug>/services/   create one"""
+class ServiceViewSet(viewsets.ModelViewSet):
+    """/api/v1/orgs/<org_slug>/services/[<id>/]"""
 
-    # permission_classes isn't set, so REST_FRAMEWORK's default applies:
-    # IsAuthenticated. DRF checks it before calling get()/post().
+    serializer_class = ServiceSerializer
+    # No PUT: full replacement adds nothing over PATCH for this resource.
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+    # Used by the router: <uuid:pk> in the URL, so "abc" is a 404 before
+    # any view code runs (same as the <uuid:pk> path in Step 3.1).
+    lookup_value_converter = "uuid"
 
-    def get(self, request, org_slug):
-        org = get_org_for_member(org_slug, request.user)
-        services = Service.objects.filter(organization=org)  # Meta.ordering: name
-        serializer = ServiceSerializer(services, many=True)  # many=True: a list
-        return Response(serializer.data)
+    @cached_property
+    def organization(self):
+        # A view instance lives for exactly one request, so caching here
+        # means one membership query per request, however often it's used.
+        # self.kwargs holds the URL kwargs, including org_slug from the prefix.
+        return get_org_for_member(self.kwargs["org_slug"], self.request.user)
 
-    def post(self, request, org_slug):
-        org = get_org_for_member(org_slug, request.user)
-        serializer = ServiceSerializer(data=request.data, context={"organization": org})
-        # raise_exception=True: invalid input → DRF returns 400 with the errors.
-        serializer.is_valid(raise_exception=True)
-        # Extra kwargs to save() are set on the instance: the org from the URL.
-        serializer.save(organization=org)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    def get_queryset(self):
+        # The tenant boundary. list() uses this, and so does get_object(),
+        # which filters it by pk: a service from another org is a 404.
+        return Service.objects.filter(organization=self.organization)
 
+    def get_serializer_context(self):
+        # Every serializer this view builds gets the org (validate_slug needs it).
+        return {**super().get_serializer_context(), "organization": self.organization}
 
-class ServiceDetailView(APIView):
-    """GET / PATCH / DELETE  /api/v1/orgs/<org_slug>/services/<id>/"""
+    def perform_create(self, serializer):
+        # Hook called by create() after validation: the org comes from the URL.
+        serializer.save(organization=self.organization)
 
-    def get_object(self, request, org_slug, pk):
-        org = get_org_for_member(org_slug, request.user)
-        # Filtering on BOTH org and pk: a service id from another org is a
-        # 404 here, even if you know its UUID.
-        return get_object_or_404(Service, organization=org, pk=pk)
-
-    def get(self, request, org_slug, pk):
-        service = self.get_object(request, org_slug, pk)
-        return Response(ServiceSerializer(service).data)
-
-    def patch(self, request, org_slug, pk):
-        service = self.get_object(request, org_slug, pk)
-        serializer = ServiceSerializer(
-            service,
-            data=request.data,
-            partial=True,  # PATCH: only the fields sent are required
-            context={"organization": service.organization},
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
-
-    def delete(self, request, org_slug, pk):
-        service = self.get_object(request, org_slug, pk)
+    def perform_destroy(self, instance):
         try:
-            service.delete()
-        except RestrictedError:
+            instance.delete()
+        except RestrictedError as exc:
             # Incident.service is on_delete=RESTRICT (ADR 014).
-            return Response(
-                {"detail": "This service has incidents. Deactivate it instead."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        return Response(status=status.HTTP_204_NO_CONTENT)
+            raise Conflict(
+                "This service has incidents. Deactivate it instead."
+            ) from exc
