@@ -16,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -59,6 +60,9 @@ LOCAL_APPS = [
     "apps.organizations",
     "apps.services",
     "apps.incidents",
+    "apps.schedules",
+    "apps.escalation",
+    "apps.notifications",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -183,6 +187,7 @@ SPECTACULAR_SETTINGS = {
         "IncidentStatusEnum": "apps.incidents.models.IncidentStatus",
         "IncidentSeverityEnum": "apps.incidents.models.IncidentSeverity",
         "IncidentEventKindEnum": "apps.incidents.models.IncidentEventKind",
+        "OnCallSourceEnum": ["override", "rotation", "none"],
     },
 }
 
@@ -238,3 +243,51 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="OpsFlow <no-reply@localh
 # Where the Next.js app runs; used to build links in emails (invitations).
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:3000")
 INVITATION_TTL = timedelta(days=7)
+
+
+# Celery (background tasks)
+# https://docs.celeryq.dev/en/stable/django/first-steps-with-django.html
+#
+# Broker: where task *messages* wait for a worker (Redis lists).
+# Result backend: where *return values* are stored, for a caller that waits
+# on them. Nobody here waits for a task's return value (tasks write to the
+# database), so there is no result backend and results are not stored.
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TIMEZONE = TIME_ZONE
+# Acknowledge a message after the task finishes, not when it starts: if the
+# worker dies mid-task, Redis hands the message to another worker. So a task
+# can run twice, and every task must be idempotent (ADR 039).
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+# Take one message at a time: with acks_late, a prefetched message would sit
+# in a busy worker instead of going to an idle one.
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Redis "visibility timeout": a message not acknowledged within this time is
+# delivered again. Tasks scheduled with a countdown (escalations) wait in the
+# worker unacknowledged, so this must be longer than the longest countdown.
+# Escalation delays are capped at 24 h (escalation.models.MAX_DELAY_MINUTES).
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 25 * 60 * 60}
+CELERY_TASK_TIME_LIMIT = 5 * 60  # hard kill: a stuck task can't hold a worker forever
+CELERY_TASK_SOFT_TIME_LIMIT = 4 * 60
+
+# Periodic tasks, put on the queue by `celery -A config beat` (exactly one
+# beat process; any worker runs them). Times are CELERY_TIMEZONE (UTC).
+CELERY_BEAT_SCHEDULE = {
+    "resume-overdue-escalations": {
+        "task": "apps.escalation.engine.resume_overdue_escalations",
+        "schedule": 60.0,  # seconds
+    },
+    "delete-expired-invitations": {
+        "task": "apps.organizations.tasks.delete_expired_invitations",
+        "schedule": crontab(hour=3, minute=0),
+    },
+    "purge-old-notifications": {
+        "task": "apps.notifications.tasks.purge_old_notifications",
+        "schedule": crontab(hour=3, minute=15),
+    },
+    "flush-expired-tokens": {
+        "task": "apps.accounts.tasks.flush_expired_tokens",
+        "schedule": crontab(hour=3, minute=30),
+    },
+}

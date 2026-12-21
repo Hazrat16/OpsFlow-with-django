@@ -85,6 +85,14 @@ class Incident(BaseModel):
     acknowledged_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
+    # Escalation progress (apps/escalation/engine.py). escalation_step counts
+    # the steps already taken: the next task to run is for this step, and a
+    # task for any other step is a stale duplicate. next_escalation_at is
+    # when that step is due; None when nothing is pending (no policy,
+    # acknowledged, resolved, or the policy ran out).
+    escalation_step = models.PositiveIntegerField(default=0, editable=False)
+    next_escalation_at = models.DateTimeField(null=True, blank=True, editable=False)
+
     class Meta:
         ordering = ["-triggered_at"]
         indexes = [
@@ -98,6 +106,13 @@ class Incident(BaseModel):
             #   AND triggered_at BETWEEN ? AND ?  ORDER BY triggered_at DESC
             models.Index(
                 fields=["organization", "-triggered_at"], name="incidents_org_time"
+            ),
+            # The overdue-escalation sweep (beat, every minute). Partial: only
+            # the few incidents with a pending step are in the index.
+            models.Index(
+                fields=["next_escalation_at"],
+                condition=Q(next_escalation_at__isnull=False),
+                name="incidents_escalation_due",
             ),
         ]
         constraints = [
@@ -183,6 +198,7 @@ class IncidentEventKind(models.TextChoices):
     ASSIGNED = "assigned", "Assigned"
     UPDATED = "updated", "Updated"
     COMMENTED = "commented", "Commented"
+    ESCALATED = "escalated", "Escalated"  # actor is None: the system did it
 
 
 class IncidentEvent(models.Model):

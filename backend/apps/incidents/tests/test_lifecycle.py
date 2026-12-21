@@ -230,9 +230,9 @@ class TestAssign:
                 incident=incident, assignee_id=user_id, actor=responder
             )
         # The same message whether or not the account exists.
-        assert str(exc.value.detail["assignee"]) == (
+        assert exc.value.detail["assignee"] == [
             "Must be a responder, admin or owner of this organization."
-        )
+        ]
 
     def test_resolved_incidents_cant_be_reassigned(self, incident, responder):
         incident = incident_in(Status.RESOLVED, incident, responder)

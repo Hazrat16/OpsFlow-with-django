@@ -4,12 +4,19 @@ import pytest
 from django.urls import reverse
 
 from apps.accounts.tests.factories import UserFactory
+from apps.escalation.models import EscalationPolicy
+from apps.escalation.tests.factories import EscalationPolicyFactory
 from apps.incidents.models import Incident
 from apps.incidents.tests.factories import IncidentFactory
+from apps.notifications.models import Notification
+from apps.notifications.services import notify
 from apps.organizations import services
 from apps.organizations.models import Membership, Organization
 from apps.organizations.serializers import OrganizationSerializer
+from apps.schedules.models import Schedule
+from apps.schedules.tests.factories import ScheduleFactory
 from apps.services.models import Service
+from apps.services.tests.factories import ServiceFactory
 
 from .factories import MembershipFactory, OrganizationFactory
 
@@ -113,11 +120,25 @@ class TestDetail:
     def test_owner_deletes_org_and_everything_in_it(self, client, org):
         # Incident.service is RESTRICT, but RESTRICT allows the delete when
         # the incidents are deleted by the same cascade (ADR 014).
-        IncidentFactory(service__organization=org)
+        # Same for Service.escalation_policy and EscalationRule.target_schedule
+        # (Phase 6). With PROTECT on either, this delete raised.
+        responder = MembershipFactory(organization=org, role=Role.RESPONDER).user
+        schedule = ScheduleFactory(organization=org, rotation=[responder])
+        policy = EscalationPolicyFactory(
+            organization=org, targets=[schedule, responder]
+        )
+        incident = IncidentFactory(
+            service=ServiceFactory(organization=org, escalation_policy=policy)
+        )
+        notify(incident=incident, user=responder, reason="test", message="m")
+
         assert client.delete(detail(org)).status_code == 204
         assert not Organization.objects.filter(pk=org.pk).exists()
         assert not Service.objects.filter(organization_id=org.pk).exists()
         assert not Incident.objects.filter(organization_id=org.pk).exists()
+        assert not Schedule.objects.filter(pk=schedule.pk).exists()
+        assert not EscalationPolicy.objects.filter(pk=policy.pk).exists()
+        assert not Notification.objects.exists()
 
 
 def test_create_organization_service_directly(user):

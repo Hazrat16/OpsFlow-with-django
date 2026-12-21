@@ -1,5 +1,5 @@
-# Local development infrastructure. Django itself runs on the host for now
-# (uv run python manage.py runserver); the app gets containerised in Phase 8.
+# Local development infrastructure. Django and the Celery worker run on the
+# host for now (runserver / celery worker); the app gets containerised in Phase 8.
 name: opsflow
 
 services:
@@ -24,5 +24,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # Celery's broker (the task queue) from Phase 6. Also usable as Django's
+  # cache later. Append-only file on: queued tasks (including escalations
+  # scheduled minutes ahead) survive a Redis restart.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   pgdata:
+  redisdata:

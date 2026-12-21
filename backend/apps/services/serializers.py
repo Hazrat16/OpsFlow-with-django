@@ -3,12 +3,22 @@ from rest_framework import serializers
 
 from apps.core.db import constraint_name
 from apps.core.text import slug_from_name
+from apps.escalation.models import EscalationPolicy
 from apps.incidents.models import Incident
 
 from .models import Service
 
 SLUG_TAKEN = "This organization already has a service with this slug."
 SLUG_MAX_LENGTH = Service._meta.get_field("slug").max_length
+
+
+class OrgPolicyField(serializers.PrimaryKeyRelatedField):
+    """An escalation policy id, looked up only in the URL's org."""
+
+    def get_queryset(self):
+        return EscalationPolicy.objects.filter(
+            organization=self.context["organization"]
+        )
 
 
 class ServiceSerializer(serializers.ModelSerializer):
@@ -26,6 +36,9 @@ class ServiceSerializer(serializers.ModelSerializer):
     trip must be checked here too, or they surface as an IntegrityError (500).
     """
 
+    # None: incidents on this service page nobody.
+    escalation_policy = OrgPolicyField(required=False, allow_null=True)
+
     class Meta:
         model = Service
         fields = [
@@ -34,6 +47,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "slug",
             "description",
             "is_active",
+            "escalation_policy",
             "created_at",
             "updated_at",
         ]

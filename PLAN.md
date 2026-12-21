@@ -76,15 +76,15 @@ User ──< Membership >── Organization
 | **Membership** | user, org, role ∈ {owner, admin, responder, viewer} | unique (user, org) |
 | **Invitation** | org, email, role, `token_hash`, invited_by, expires_at, accepted_at | one *pending* invite per (org, email): partial unique constraint |
 | **Service** | org, name, slug, description, is_active, escalation_policy? | unique (org, slug) |
-| **Incident** | org, service, `number` (per-org #1, #2…), title, description, severity, status, assignee?, created_by, triggered_at, acknowledged_at, resolved_at, escalation_level | unique (org, number); indexes on (org, status), (org, triggered_at) |
+| **Incident** | org, service, `number` (per-org #1, #2…), title, description, severity, status, assignee?, created_by, triggered_at, acknowledged_at, resolved_at, `escalation_step`, `next_escalation_at` | unique (org, number); indexes on (org, status), (org, triggered_at) |
 | **IncidentEvent** | incident, actor? (null = system), kind, data (JSON), created_at | append-only |
 | **Comment** | incident, author, body (editing: later, if needed) | body not empty |
-| **Schedule** | org, name, timezone, rotation_start, shift_length | — |
+| **Schedule** | org, name, timezone, rotation_start (local date), handoff_time (local), shift_days | shift_days 1–365 |
 | **RotationMember** | schedule, user, position | unique (schedule, position) |
 | **ScheduleOverride** | schedule, user, start, end | check end > start |
 | **EscalationPolicy** | org, name, repeat_count | — |
 | **EscalationRule** | policy, level, delay_minutes, target_user? / target_schedule? | unique (policy, level); check: **exactly one** target |
-| **Notification** | org, recipient, incident, channel, status, `idempotency_key`, sent_at | unique idempotency_key |
+| **Notification** | org, recipient, incident, channel, status, `idempotency_key`, message, sent_at, read_at | unique idempotency_key; sent_at iff sent |
 
 ### Incident state machine
 ```
@@ -123,12 +123,13 @@ POST            /api/v1/invitations/accept/          (token in body)
 CRUD            /api/v1/orgs/{org}/services/
 CRUD            /api/v1/orgs/{org}/escalation-policies/
 CRUD            /api/v1/orgs/{org}/schedules/        GET .../schedules/{id}/on-call/?at=
+GET|POST|DEL    .../schedules/{id}/overrides/[{id}/]
 GET|POST        /api/v1/orgs/{org}/incidents/        ?status=&severity=&service=&assignee=
 GET|PATCH       /api/v1/orgs/{org}/incidents/{number}/   (per-org number, ADR 035)
 POST            .../incidents/{number}/acknowledge/ | resolve/ | assign/
 GET|POST        .../incidents/{number}/comments/
 GET             .../incidents/{number}/timeline/
-GET             /api/v1/orgs/{org}/notifications/    POST .../{id}/read/
+GET             /api/v1/orgs/{org}/notifications/    POST .../{id}/read/  POST .../read-all/
 GET             /api/v1/orgs/{org}/analytics/summary/?since=&until=&tz=
 WS              /ws/orgs/{org}/
 ```

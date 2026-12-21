@@ -6,7 +6,8 @@ PLAN.md §3:
 | Action                                    | owner | admin | responder | viewer |
 | Read org data                             |  ✅   |  ✅   |    ✅     |   ✅   |
 | Create / ack / resolve / comment incidents|  ✅   |  ✅   |    ✅     |   ❌   |
-| Manage services (and later: schedules...) |  ✅   |  ✅   |    ❌     |   ❌   |
+| Manage services, schedules, esc. policies |  ✅   |  ✅   |    ❌     |   ❌   |
+| Own notification inbox (read, mark read)  |  ✅   |  ✅   |    ✅     |   ✅   |
 | Invite / remove members, change roles     |  ✅   |  ✅*  |    ❌     |   ❌   |
 | Delete org                                |  ✅   |  ❌   |    ❌     |   ❌   |
 """
@@ -17,8 +18,10 @@ from typing import Any
 import pytest
 from django.urls import reverse
 
+from apps.escalation.tests.factories import EscalationPolicyFactory
 from apps.incidents.tests.factories import IncidentFactory
 from apps.organizations.models import ROLE_RANK, Membership
+from apps.schedules.tests.factories import ScheduleFactory, ScheduleOverrideFactory
 from apps.services.tests.factories import ServiceFactory
 
 from .factories import InvitationFactory, MembershipFactory, OrganizationFactory
@@ -34,17 +37,24 @@ class World:
     member: Any  # a responder that admin actions are performed on
     invitation: Any
     incident: Any  # #1, triggered, on its own service (so services can be deleted)
+    schedule: Any  # with an override; no policy uses it (so it can be deleted)
+    override: Any
+    policy: Any  # unused by any service (so it can be deleted)
 
 
 @pytest.fixture
 def world():
     org = OrganizationFactory()
+    member = MembershipFactory(organization=org, role=Role.RESPONDER)
     return World(
         org=org,
         service=ServiceFactory(organization=org),
-        member=MembershipFactory(organization=org, role=Role.RESPONDER),
+        member=member,
         invitation=InvitationFactory(organization=org),
         incident=IncidentFactory(service__organization=org),
+        schedule=(schedule := ScheduleFactory(organization=org)),
+        override=ScheduleOverrideFactory(schedule=schedule),
+        policy=EscalationPolicyFactory(organization=org, targets=[member.user]),
     )
 
 
@@ -193,6 +203,116 @@ ENDPOINTS = [
     ),
     ("timeline", "get", lambda w: child_url("incident-timeline", w), None, Role.VIEWER),
     ("analytics", "get", lambda w: url("analytics-summary", w), None, Role.VIEWER),
+    # -- Phase 6: schedules, escalation policies (admin manages), inbox --
+    ("schedules-list", "get", lambda w: url("schedule-list", w), None, Role.VIEWER),
+    (
+        "schedule-get",
+        "get",
+        lambda w: url("schedule-detail", w, w.schedule.pk),
+        None,
+        Role.VIEWER,
+    ),
+    (
+        "schedule-on-call",
+        "get",
+        lambda w: url("schedule-on-call", w, w.schedule.pk),
+        None,
+        Role.VIEWER,
+    ),
+    (
+        "schedule-create",
+        "post",
+        lambda w: url("schedule-list", w),
+        {"name": "S", "timezone": "UTC", "rotation_start": "2027-01-04"},
+        Role.ADMIN,
+    ),
+    (
+        "schedule-patch",
+        "patch",
+        lambda w: url("schedule-detail", w, w.schedule.pk),
+        {"name": "S2"},
+        Role.ADMIN,
+    ),
+    (
+        "schedule-delete",
+        "delete",
+        lambda w: url("schedule-detail", w, w.schedule.pk),
+        None,
+        Role.ADMIN,
+    ),
+    (
+        "overrides-list",
+        "get",
+        lambda w: url("schedule-override-list", w, schedule_pk=w.schedule.pk),
+        None,
+        Role.VIEWER,
+    ),
+    (
+        "override-create",
+        "post",
+        lambda w: url("schedule-override-list", w, schedule_pk=w.schedule.pk),
+        lambda w: {
+            "user_id": str(w.member.user_id),
+            "start": "2027-01-05T00:00:00Z",
+            "end": "2027-01-06T00:00:00Z",
+        },
+        Role.ADMIN,
+    ),
+    (
+        "override-delete",
+        "delete",
+        lambda w: url(
+            "schedule-override-detail", w, w.override.pk, schedule_pk=w.schedule.pk
+        ),
+        None,
+        Role.ADMIN,
+    ),
+    (
+        "policies-list",
+        "get",
+        lambda w: url("escalation-policy-list", w),
+        None,
+        Role.VIEWER,
+    ),
+    (
+        "policy-get",
+        "get",
+        lambda w: url("escalation-policy-detail", w, w.policy.pk),
+        None,
+        Role.VIEWER,
+    ),
+    (
+        "policy-create",
+        "post",
+        lambda w: url("escalation-policy-list", w),
+        lambda w: {
+            "name": "P",
+            "rules": [{"delay_minutes": 5, "target_user_id": str(w.member.user_id)}],
+        },
+        Role.ADMIN,
+    ),
+    (
+        "policy-patch",
+        "patch",
+        lambda w: url("escalation-policy-detail", w, w.policy.pk),
+        {"name": "P2"},
+        Role.ADMIN,
+    ),
+    (
+        "policy-delete",
+        "delete",
+        lambda w: url("escalation-policy-detail", w, w.policy.pk),
+        None,
+        Role.ADMIN,
+    ),
+    ("inbox", "get", lambda w: url("notification-list", w), None, Role.VIEWER),
+    (
+        "inbox-read-all",
+        "post",
+        lambda w: url("notification-read-all", w),
+        None,
+        Role.VIEWER,
+    ),
 ]
 ENDPOINT_PARAMS = [pytest.param(*e[1:], id=e[0]) for e in ENDPOINTS]
 

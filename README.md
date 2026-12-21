@@ -16,14 +16,24 @@ Prerequisites: Docker, [uv](https://docs.astral.sh/uv/).
 ```bash
 cp .env.example .env                    # infrastructure (Postgres)
 cp backend/.env.example backend/.env    # Django settings; values must match .env
-docker compose up -d --wait             # Postgres on 127.0.0.1:5432
+docker compose up -d --wait             # Postgres :5432 and Redis :6379 (localhost only)
 
 cd backend
 uv sync                                 # Python 3.13 + dependencies
 uv run python manage.py migrate
 uv run python manage.py runserver       # http://127.0.0.1:8000  (API docs: /api/docs/)
-uv run pytest
+uv run pytest                           # tests run tasks inline; one test uses the real Redis
 ```
+
+Background work (emails, escalations, nightly cleanup) runs in Celery. In two
+more terminals, from `backend/`:
+
+```bash
+uv run celery -A config worker -l info  # runs tasks
+uv run celery -A config beat -l info    # queues periodic tasks (run exactly one)
+```
+
+Without a worker the API still works, but nothing is emailed and nobody is paged.
 
 ### Trying the API
 
@@ -49,4 +59,11 @@ curl -s $API/orgs/acme/incidents/1/timeline/ -H "Authorization: Bearer $ACCESS"
 curl -s "$API/orgs/acme/analytics/summary/?tz=Europe/Berlin" -H "Authorization: Bearer $ACCESS"
 ```
 
-Invitation emails are printed to the runserver console (console email backend).
+Emails (invitations, pages) are printed to the **worker's** console (console email backend).
+
+To see an escalation: create a schedule or pick a responder, create an escalation
+policy (`POST $API/orgs/acme/escalation-policies/` with
+`{"name": "Primary", "rules": [{"delay_minutes": 1, "target_user_id": "<id>"}]}`),
+link it to the service (`PATCH .../services/<id>/ {"escalation_policy": "<policy id>"}`),
+then create an incident. The page arrives at once; the next level after 1 minute
+unless you acknowledge. Your in-app inbox: `GET $API/orgs/acme/notifications/`.

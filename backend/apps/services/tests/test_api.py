@@ -98,6 +98,7 @@ class TestList:
             "slug",
             "description",
             "is_active",
+            "escalation_policy",
             "created_at",
             "updated_at",
         }

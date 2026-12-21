@@ -13,8 +13,8 @@ Updated at the end of every session.
 | 3 | DRF: serializers, views, viewsets, routers, validation, errors | ✅ Done (2026-12-21) |
 | 4 | JWT, custom user, org isolation, RBAC | ✅ Done (2026-12-21) |
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ✅ Done (2026-12-21) |
-| 6 | Redis, Celery, background jobs, escalation | ⬜ Next: Step 6.1 |
-| 7 | Channels + WebSockets | ⬜ |
+| 6 | Redis, Celery, background jobs, escalation | ✅ Done (2026-12-21) |
+| 7 | Channels + WebSockets | ⬜ Next: Step 7.1 |
 | 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ |
 
 ## Architectural decisions (ADR log)
@@ -59,8 +59,21 @@ Updated at the end of every session.
 | 036 | 2026-12-21 | Assignee must be a responder+ member of the incident's org (service layer); the error is the same for "not a member" and "no such user". `?assignee=me|none|<id>`; repeatable `?status=`; bad filter values → 400 | Viewers can't act on incidents, so assigning one is a bug. Same message avoids account probing |
 | 037 | 2026-12-21 | Analytics `GET /orgs/{org}/analytics/summary/?since=&until=&tz=`: counts by status/severity/service, MTTA/MTTR (`Avg` of `ExpressionWrapper(end − triggered_at)`, NULLs skipped), daily counts (`TruncDate` in the caller's tz, gaps filled). 3 queries; range ≤ 366 days, default 30 | Computed in SQL regardless of row count. Day buckets depend on the viewer's timezone. MTTA counts only acknowledged incidents |
 | 038 | 2026-12-21 | Validation `details` are always field → list: the exception handler wraps service-layer `ValidationError({"field": "msg"})` strings | One shape for the frontend, whether the error came from a serializer or a service |
+| 039 | 2026-12-21 | Celery with Redis as **broker only** (no result backend, `task_ignore_result`); `acks_late` + `reject_on_worker_lost` + prefetch 1, so **every task must be idempotent**; Redis `visibility_timeout` 25 h > the longest escalation countdown (24 h cap); time limits 4/5 min. Tasks are queued with `transaction.on_commit` and get ids, never model instances. Tests run eagerly; one test uses a real worker thread on real Redis (own queue) | Nobody awaits a return value. acks_late trades "maybe twice" for "never lost", which idempotency makes safe. A countdown longer than the visibility timeout is redelivered (duplicate). on_commit: the worker must see the row |
+| 040 | 2026-12-21 | Schedules in **local wall-clock time** (`rotation_start` local date, `handoff_time`, `shift_days`, IANA `timezone`); shift index from local calendar days; bounds returned in UTC. Overrides win, newest first. People who left the org are skipped (rows kept). Rotation = ordered id list, replaced whole | A handoff stays at 09:00 local across DST (23/25 h shifts). Python subtracts same-tzinfo datetimes as wall clocks (a 23 h shift "is" 24 h), and gap times compare unequal across zones: converting to UTC fixes both |
+| 041 | 2026-12-21 | Escalation policy = ordered rules (level = position), each **exactly one** target (user XOR schedule, a CHECK constraint), delay 1–1440 min, `repeat_count` 0–9; written as one nested document (rules replaced in a transaction). `Service.escalation_policy` and `EscalationRule.target_schedule` are **RESTRICT** | Two nullable FKs + CHECK keeps real foreign keys. RESTRICT, not PROTECT: in use → 409, but deleting the org still cascades (PROTECT broke org deletion; found by an engine test) |
+| 042 | 2026-12-21 | Escalation engine: one task per step, `escalate(incident_id, step)`; under a row lock it stops unless the incident is still triggered **and** `escalation_step == step`, then notifies, advances the step, sets `next_escalation_at`, writes an `escalated` event (actor null) and queues the next step with a countdown after commit. Ack/resolve clear `next_escalation_at`. A beat sweep every minute re-queues steps overdue by > 2 min | Check-then-act under a lock makes duplicates harmless (redelivery, sweep, races: 2-thread test). The sweep covers lost countdown tasks; the step check makes "lost or just late" not matter |
+| 043 | 2026-12-21 | Notifications: one row per (reason, user, channel) with a **unique idempotency key**; in-app rows are "sent" on insert; email rows are sent by a task that locks the row and sends only if pending; retries with backoff 30 s → 8 min, 5 retries, then `failed`. Inbox API per user per org (`?unread=`, `read`, `read-all`) | get_or_create on a unique key is idempotent and race-safe. Email can't be exactly-once (crash after SMTP accepted); the lock + status check keeps the window tiny |
+| 044 | 2026-12-21 | Beat (static `CELERY_BEAT_SCHEDULE`, run exactly one beat): overdue-escalation sweep (60 s); nightly: delete expired invitations, purge notifications > 90 days, flush expired JWTs | No DB-backed scheduler needed yet. Test checks every entry names a registered task |
+| 045 | 2026-12-21 | `organizations.services.require_responders(org, ids)`: one rule ("responder+ member of this org", same message for unknown accounts) for assignees, rotations, overrides and escalation targets | One place for "who may be put on duty" |
 
 ## Session log
+
+### Session 10 — 2026-12-21
+- User asked for all of Phase 6 at once: Steps 6.1–6.6 done (ADR 039–045). 704 tests; ruff, migrations and schema clean; Redis added to Compose; worker and beat boot
+- New: invitation email via Celery; schedules + overrides + on-call; escalation policies (nested rules) linked to services; escalation engine + overdue sweep; email/in-app notifications + inbox API; nightly cleanup. RBAC matrix: 39 endpoints
+- Mutation checks, 16 in all (status check, step check, row lock in step, repeat off-by-one, sweep grace, ack clearing next_escalation_at, notification idempotency, email resend, inbox per recipient, DST bounds in UTC, days counted in UTC, rotation leavers, override org scope, viewers on duty, PROTECT, email before commit): all caught
+- Found: **PROTECT on Service.escalation_policy broke org deletion** (→ RESTRICT, as ADR 014; org-delete test extended); Python's same-tzinfo subtraction ignores DST (→ UTC bounds); DRF 3.18 reports nested list errors as `{"rules": {"0": {...}}}`; a field validator raising `{field: ...}` nests it twice (→ `require_responders(field=None)`); in eager mode, a `transaction=True` test runs the whole escalation chain at creation, and Celery's eager retry needs `task_eager_propagates` off
 
 ### Session 9 — 2026-12-21
 - User asked for all of Phase 5 at once: Steps 5.1–5.5 done (ADR 032–038). 501 tests; ruff, migrations and schema clean
@@ -142,8 +155,9 @@ Updated at the end of every session.
 - [x] **Phase 3 · Step 3.5:** OpenAPI schema + Swagger UI, schema check test (166 total)
 - [x] **Phase 4 · Steps 4.1–4.6:** auth (JWT), orgs, tenancy mixin, RBAC matrix, invitations, services retrofit (344 total)
 - [x] **Phase 5 · Steps 5.1–5.5:** numbering, state machine, timeline + comments, query optimisation, analytics (501 total)
-- [ ] **Phase 6 · Step 6.1:** Redis + Celery (see PLAN.md §5)
-- [ ] Frontend F0/F1/F2 are unblocked (F2 = incidents UI, needs Phase 5)
+- [x] **Phase 6 · Steps 6.1–6.6:** Celery + Redis, schedules, escalation policies, engine, notifications, beat (704 total)
+- [ ] **Phase 7 · Step 7.1:** Channels (see PLAN.md §5)
+- [ ] Frontend F0–F3 are unblocked (F3 = schedules, escalation editor, inbox)
 - [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews

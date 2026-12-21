@@ -22,6 +22,9 @@ urlpatterns = [
     path("<slug:org_slug>/invitations/", include(invitations.urls)),
     path("<slug:org_slug>/services/", include("apps.services.urls")),
     path("<slug:org_slug>/incidents/", include("apps.incidents.urls")),
+    path("<slug:org_slug>/schedules/", include("apps.schedules.urls")),
+    path("<slug:org_slug>/escalation-policies/", include("apps.escalation.urls")),
+    path("<slug:org_slug>/notifications/", include("apps.notifications.urls")),
     path(
         "<slug:org_slug>/analytics/summary/",
         AnalyticsSummaryView.as_view(),

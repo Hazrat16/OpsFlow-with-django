@@ -11,10 +11,10 @@ introduces domain errors if a non-HTTP caller needs them (ADR 029).
 
 import hashlib
 import secrets
+import uuid
 from functools import partial
 
 from django.conf import settings
-from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import exceptions, serializers
@@ -23,7 +23,8 @@ from apps.accounts.models import User
 from apps.core.db import constraint_name
 from apps.core.exceptions import Conflict, Gone
 
-from .models import Invitation, Membership, Organization
+from . import tasks
+from .models import ROLE_RANK, Invitation, Membership, Organization
 
 Role = Membership.Role
 
@@ -154,10 +155,14 @@ def create_invitation(
                 invited_by=invited_by,
                 expires_at=timezone.now() + settings.INVITATION_TTL,
             )
-            # Send only once the invitation is committed: if the transaction
-            # rolled back after sending, the link would point at nothing.
-            # (Phase 6 moves sending to a Celery task.)
-            transaction.on_commit(partial(_send_invitation_email, invitation, token))
+            # Queue the email only once the invitation is committed: a worker
+            # could otherwise pick up the task before the row is visible to
+            # it (or for a row that was rolled back). The task gets ids and
+            # plain values, never model instances: arguments are serialized
+            # to JSON and may be read minutes later.
+            transaction.on_commit(
+                partial(tasks.send_invitation_email.delay, str(invitation.pk), token)
+            )
     except IntegrityError as exc:
         if constraint_name(exc) == "organizations_invitation_one_pending":
             raise serializers.ValidationError(
@@ -165,24 +170,6 @@ def create_invitation(
             ) from exc
         raise
     return invitation
-
-
-def _send_invitation_email(invitation: Invitation, token: str) -> None:
-    # The token goes after "#": browsers never send the fragment to a
-    # server, so it can't end up in access logs or Referer headers. The
-    # frontend reads it with JavaScript and POSTs it to /invitations/accept/.
-    link = f"{settings.FRONTEND_URL}/invitations/accept#token={token}"
-    send_mail(
-        subject=f"You're invited to {invitation.organization.name} on OpsFlow",
-        message=(
-            f"You've been invited to join {invitation.organization.name} "
-            f"as {invitation.get_role_display()}.\n\n"
-            f"Accept: {link}\n\n"
-            f"This link expires on {invitation.expires_at:%Y-%m-%d %H:%M} UTC."
-        ),
-        from_email=None,  # DEFAULT_FROM_EMAIL
-        recipient_list=[invitation.email],
-    )
 
 
 def accept_invitation(*, token: str, user: User) -> Membership:
@@ -222,3 +209,34 @@ def accept_invitation(*, token: str, user: User) -> Membership:
         invitation.accepted_at = timezone.now()
         invitation.save(update_fields=["accepted_at", "updated_at"])
     return membership
+
+
+# -- shared checks ------------------------------------------------------------------
+
+NOT_A_RESPONDER = "Must be a responder, admin or owner of this organization."
+
+
+def require_responders(organization_id, user_ids, *, field: str | None = None) -> dict:
+    """{user id: User} for ids that are responder+ members of the org, or a
+    400: under `field`, or (field=None, for a serializer's validate_<field>,
+    where DRF adds the field name itself) as a plain message. Used wherever someone is put on duty: incident
+    assignee, schedule rotations and overrides, escalation rule targets.
+
+    Viewers can't act on incidents, so putting one on duty is a bug. The
+    message is the same for "not a member" and "no such user", so the
+    endpoint can't be used to probe which accounts exist. One query.
+    """
+    wanted = {uuid.UUID(str(user_id)) for user_id in user_ids}
+    memberships = Membership.objects.select_related("user").filter(
+        organization_id=organization_id,
+        user_id__in=wanted,
+        role__in=[
+            r for r, rank in ROLE_RANK.items() if rank >= ROLE_RANK[Role.RESPONDER]
+        ],
+    )
+    found = {m.user_id: m.user for m in memberships}
+    if set(found) != wanted:
+        raise serializers.ValidationError(
+            {field: [NOT_A_RESPONDER]} if field else [NOT_A_RESPONDER]
+        )
+    return found

@@ -19,7 +19,9 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.core.exceptions import Conflict
+from apps.escalation.engine import start_escalation
 from apps.organizations.models import Membership, Organization
+from apps.organizations.services import require_responders
 
 from .models import Comment, Incident, IncidentEvent
 
@@ -97,24 +99,11 @@ def _lock(incident: Incident) -> Incident:
 
 
 def _resolve_assignee(organization_id, user_id):
-    """user_id → User, if they may be assigned incidents in this org.
-
-    Viewers can't act on incidents (RBAC), so assigning one makes no sense.
-    The error doesn't say whether the id is a user at all: no probing for
-    which accounts exist.
-    """
+    """user_id → User if they may be assigned incidents here (responder+)."""
     if user_id is None:
         return None
-    membership = (
-        Membership.objects.select_related("user")
-        .filter(organization_id=organization_id, user_id=user_id)
-        .first()
-    )
-    if membership is None or not membership.has_role(Role.RESPONDER):
-        raise ValidationError(
-            {"assignee": "Must be a responder, admin or owner of this organization."}
-        )
-    return membership.user
+    users = require_responders(organization_id, [user_id], field="assignee")
+    return next(iter(users.values()))
 
 
 def _user_id(user) -> str | None:
@@ -147,6 +136,8 @@ def create_incident(
             organization=organization,
             service=service,
             number=next_incident_number(organization),
+            # Step 0 is due now if anyone is to be paged (ADR 041).
+            next_escalation_at=timezone.now() if service.escalation_policy_id else None,
             title=title,
             description=description,
             severity=severity,
@@ -160,6 +151,7 @@ def create_incident(
             severity=severity,
             assignee=_user_id(assignee),
         )
+        start_escalation(incident)
     return incident
 
 
@@ -179,7 +171,17 @@ def _transition(incident: Incident, action: str, actor) -> Incident:
         timestamp_field = STATUS_TIMESTAMP[target]
         incident.status = target
         setattr(incident, timestamp_field, timezone.now())
-        incident.save(update_fields=["status", timestamp_field, "updated_at"])
+        # Nothing more to page for: the next escalation task will see the
+        # new status and stop; clearing this keeps the overdue sweep quiet.
+        incident.next_escalation_at = None
+        incident.save(
+            update_fields=[
+                "status",
+                timestamp_field,
+                "next_escalation_at",
+                "updated_at",
+            ]
+        )
         _record(incident, target, actor, **{"from": previous})
     return incident
 

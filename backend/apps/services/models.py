@@ -22,7 +22,18 @@ class Service(BaseModel):
     )  # blank: allowed empty in forms/serializers
     # Retire a service instead of deleting it: its incidents keep their history.
     is_active = models.BooleanField(default=True)
-    # escalation_policy FK arrives in Phase 6 (the model doesn't exist yet).
+    # Who gets paged for this service's incidents. None: nobody is paged
+    # (the incident still shows up in the list).
+    escalation_policy = models.ForeignKey(
+        "escalation.EscalationPolicy",
+        # RESTRICT, not PROTECT (same as Incident.service, ADR 014): a policy
+        # in use can't be deleted on its own (409 in the API), but deleting
+        # the whole org, which deletes the services too, still works.
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="services",
+    )
 
     class Meta:
         ordering = ["name"]
