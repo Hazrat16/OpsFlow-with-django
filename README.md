@@ -14,6 +14,17 @@ Deploying: [docs/deploy-aws.md](docs/deploy-aws.md)
 
 Prerequisites: Docker, [uv](https://docs.astral.sh/uv/), Node.js 24+.
 
+Quick start:
+
+```bash
+make setup   # once: creates .env files from the templates, installs Python and Node packages
+make dev     # Postgres + Redis, migrations, then Django, Celery worker + beat and Next.js
+             # in one terminal: http://localhost:3000. Ctrl-C stops them all
+make         # lists every command (test, lint, e2e, schema, stack, …)
+```
+
+The steps `make dev` runs, by hand:
+
 ```bash
 cp .env.example .env                    # infrastructure (Postgres)
 cp backend/.env.example backend/.env    # Django settings; values must match .env

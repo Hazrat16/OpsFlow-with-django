@@ -28,3 +28,6 @@ next-env.d.ts
 # Editors / OS
 .idea/
 .DS_Store
+
+# Celery beat (make dev) keeps its state here
+celerybeat-schedule*
