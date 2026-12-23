@@ -41,3 +41,11 @@ def _in_memory_channel_layer(settings):
     settings.CHANNEL_LAYERS = {
         "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
     }
+
+
+@pytest.fixture(autouse=True)
+def _fast_password_hashing(settings):
+    """Real hashers are slow on purpose (that's their job). Tests create
+    hundreds of users; MD5 here cut the suite's run time by more than half.
+    One test checks the production hasher (test_password_hashing.py)."""
+    settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

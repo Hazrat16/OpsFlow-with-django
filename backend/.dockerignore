@@ -1,0 +1,22 @@
+# Everything not needed in the image. Secrets first: a .env baked into a
+# layer is readable by anyone who can pull the image.
+.env
+.env.*
+!.env.example
+
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+staticfiles
+
+# Tests and exercises don't run in production.
+**/tests
+conftest.py
+exercises
+
+Dockerfile
+.dockerignore

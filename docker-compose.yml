@@ -1,6 +1,43 @@
-# Local development infrastructure. Django and the Celery worker run on the
-# host for now (runserver / celery worker); the app gets containerised in Phase 8.
+# Two ways to run:
+#   docker compose up -d                  db + redis only; Django, Celery and
+#                                         Next.js run on the host (development)
+#   docker compose --profile app up -d --build
+#                                         the whole backend in containers, built
+#                                         like production: nginx on
+#                                         http://localhost:8080 (Step 8.3)
 name: opsflow
+
+# Shared by every container built from backend/Dockerfile.
+x-app: &app
+  build: ./backend
+  image: opsflow-backend:local
+  profiles: ["app"]
+  restart: unless-stopped
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+  # Hardening: the code can't be changed at run time, no Linux capabilities,
+  # no setuid escalation. /tmp is the only writable path (memory-backed).
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &app-env
+    SECRET_KEY: ${DJANGO_SECRET_KEY:-}  # empty: Django refuses to start
+    ALLOWED_HOSTS: localhost,127.0.0.1
+    DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CHANNEL_LAYER_URL: redis://redis:6379/1
+    REDIS_CACHE_URL: redis://redis:6379/2
+    FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    # Plain HTTP on localhost: no redirect to https. In AWS the load balancer
+    # terminates TLS and this stays at its default (on).
+    SECURE_SSL_REDIRECT: "false"
+    # Local default: mail is printed to the worker's log, invitation links
+    # included. Fine on a laptop; check --deploy flags it (mail.E001).
+    EMAIL_URL: ${EMAIL_URL:-consolemail://}
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    RELEASE: ${RELEASE:-local}
 
 services:
   db:
@@ -40,6 +77,59 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Runs once per `up`, before web starts. Separate from web so several web
+  # replicas never race to migrate.
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["python", "manage.py", "migrate", "--noinput"]
+
+  web:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    environment:
+      <<: *app-env
+      DB_POOL: "true"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # Only nginx can reach this container (no ports published), so every
+      # X-Forwarded-For it receives was written by nginx (ADR 054).
+      FORWARDED_ALLOW_IPS: "*"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "--loglevel", "INFO", "--concurrency", "${CELERY_CONCURRENCY:-2}"]
+    # SIGTERM: the worker stops taking tasks and finishes running ones; acks_late
+    # redelivers anything cut off by the hard kill after this grace period.
+    stop_grace_period: 60s
+
+  # Exactly one beat, always: two would queue every periodic task twice.
+  beat:
+    <<: *app
+    command: ["celery", "-A", "config", "beat", "--loglevel", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
+
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.29-alpine
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      web: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/nginx/opsflow.conf:/etc/nginx/conf.d/default.conf:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   pgdata:

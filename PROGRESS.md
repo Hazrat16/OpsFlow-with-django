@@ -15,7 +15,7 @@ Updated at the end of every session.
 | 5 | Incident lifecycle, transactions, audit log, query optimization | ✅ Done (2026-12-21) |
 | 6 | Redis, Celery, background jobs, escalation | ✅ Done (2026-12-21) |
 | 7 | Channels + WebSockets | ✅ Done (2026-12-21) |
-| 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ⬜ Next: Step 8.1 |
+| 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ✅ Done (2026-12-21). 8.4 not pushed; 8.6 is a guide, not run (needs your AWS account) |
 
 ## Architectural decisions (ADR log)
 
@@ -71,8 +71,24 @@ Updated at the end of every session.
 | 048 | 2026-12-21 | Origin allow-list for sockets (`WS_ALLOWED_ORIGINS`, default FRONTEND_URL), checked before the ticket is redeemed | Defence in depth against cross-site WebSocket hijacking; tickets already stop it since no cookie authenticates a socket |
 | 049 | 2026-12-21 | Broadcast: a `post_save` receiver on `IncidentEvent` queues `on_commit(..., robust=True)` → `group_send("org.<id>", {"incident": <REST shape>, "event": <REST shape>})`. Payload rendered with DRF's JSONRenderer (exactly the REST JSON). Signals here, not service calls | Events come from services *and* the engine; the model hook catches all, and incidents don't depend on realtime. After commit: nothing for rolled-back work. robust: a Redis outage is logged, the committed change still returns 200 |
 | 050 | 2026-12-21 | Revocation: sockets also join `user.<id>`; deleting a Membership (any path, incl. cascades) or deactivating a user sends `session.revoke` → close code 4403 (only that org's socket, or all for deactivation) | A socket outlives the ticket; without this a removed member keeps receiving incidents |
+| 051 | 2026-12-21 | Tests hash passwords with MD5 (autouse fixture), production with **Argon2** (PBKDF2 kept for upgrade-on-login; a test checks both). `pytest -n auto` (xdist). Coverage with branches, `fail_under = 95` | The suite went from 5m17s to ~15 s: password hashing was most of it. Speed matters because a slow suite stops being run |
+| 052 | 2026-12-21 | Observability: request id per request (from nginx if it matches `[A-Za-z0-9._-]{1,64}`, else generated) in a ContextVar → every log line, the `X-Request-ID` header, a Sentry tag, and Celery message headers (so worker logs carry it). JSON logs (`LOG_FORMAT=json`), one access line per request: path without query string. `/healthz` (liveness, no deps) and `/readyz` (DB + Redis, 503 naming the failed check, details only in logs), answered by a middleware **before** Host validation, logging and redirects | One id joins nginx, Django and Celery logs for one user action. Query strings carry tickets. Load balancers probe with an IP as Host, which ALLOWED_HOSTS rightly rejects |
+| 053 | 2026-12-21 | Security settings follow DEBUG: off → HTTPS redirect, HSTS 30 days, secure cookies, proxy SSL header. Subdomain HSTS and preload are opt-in env flags (their check warnings silenced only while off). **EMAIL_URL is required with DEBUG off** (console mail would write invitation links into logs; Django 6.1's `mail.E001` also flags it). `check --deploy` gets `opsflow.W001`: a per-process cache multiplies throttle limits by the worker count. **No CORS** (no django-cors-headers): the browser talks to the Next.js BFF on its own origin, and the BFF calls the API server-to-server; sockets have their Origin allow-list (ADR 048) | Defaults should be safe without anyone remembering a flag. Preload can't be undone quickly. CORS would only widen who can call the API from a browser |
+| 054 | 2026-12-21 | Client IP: DRF `NUM_PROXIES = 0` (always REMOTE_ADDR); which proxies to believe is decided once, by uvicorn's `FORWARDED_ALLOW_IPS` (Compose: `*`, since only nginx reaches web; AWS: the VPC CIDR). nginx **replaces** X-Forwarded-For and X-Request-ID instead of appending | With DRF's default a client could send a new fake X-Forwarded-For per request and never hit the login throttle (shown by a test that fails without the fix) |
+| 055 | 2026-12-21 | One image (multi-stage: uv builder → python slim runtime, no uv, uid 10001, code owned by root, collectstatic with hashed names, whitenoise). Commands: gunicorn with uvicorn workers (lifespan off, no Server header), Celery worker, beat (exactly one), migrate (a one-off before web). Compose profile `app`: read-only root fs, `/tmp` tmpfs, all capabilities dropped, nginx-unprivileged on 127.0.0.1:8080. TLS ends at the load balancer | Same artefact locally and on AWS. A compromised process can't rewrite its code. Migrations in web's startup would race between replicas |
+| 056 | 2026-12-21 | Sentry (when `SENTRY_DSN` is set): Django + Celery integrations, tagged with request_id and release. sentry-sdk 3's `data_collection` replaces `send_default_pii`: user info, cookies, bodies, query strings, SQL parameters and local variables are off; headers go through its denylist (Authorization masked). Tracing off by default | An error report shouldn't be a copy of user data. Tested through the real ASGI app: Django's test client skips the layer where Sentry reads the URL and headers |
+| 057 | 2026-12-21 | CI (GitHub Actions): lint · test (Postgres 18 + Redis 8 services; migrations check, schema validation, tests with coverage, `check --deploy` with production values) · image (build, non-root check, `manage.py check` in the container). Token is read-only; nothing is pushed. Validated locally with actionlint; not run on GitHub yet | Each job fails for one reason. Actions are on major tags; pinning to commit SHAs is the stricter next step |
+| 058 | 2026-12-21 | AWS target: ECS Fargate (web, worker, beat, migrate task) + RDS Postgres + ElastiCache (TLS, no cluster mode) + ALB (ACM, idle timeout 3600 s for sockets, `/readyz` health check) + Secrets Manager. Written as [docs/deploy-aws.md](docs/deploy-aws.md), **not deployed** | Same image and env as Compose; no servers to patch. Deploying needs the user's account and money, and makes a public URL |
 
 ## Session log
+
+### Session 12 — 2026-12-21
+- User asked for all of Phase 8 at once: Steps 8.1–8.6 (ADR 051–058). 788 tests in ~15 s (`-n auto`), coverage 98% (fails under 95%); ruff, migrations, schema and `check --deploy` clean
+- New: Argon2; request ids, JSON logs, health/readiness, Sentry; Dockerfile + nginx + Compose `app` profile (built and run: API, WebSocket, request ids across nginx/web/worker checked live, smoke data deleted); CI workflow (actionlint clean; every step run locally); AWS guide
+- Not done on purpose: nothing pushed to GitHub, nothing deployed to AWS
+- Mutation checks, 20 in all (id validation, X-Request-ID, query string in logs, context reset, readyz status, readyz leaking errors, health middleware order, id on publish, id in worker, Sentry query strings / locals / tag, Argon2 first, shared-cache check, HSTS, framing, Server header, NUM_PROXIES, Celery log hijack, EMAIL_URL required): all caught, after fixing 3 tests that first missed (below)
+- **Security bugs found:** throttling keyed on a client-written X-Forwarded-For (→ ADR 054); console mail in production writes invitation links into logs (→ EMAIL_URL required); load-balancer probes would be rejected by ALLOWED_HOSTS (→ health middleware first)
+- Other findings: sentry-sdk 3 removed `send_default_pii`; Django's test client skips where Sentry reads requests (→ ASGI test); Sentry sends source lines, so a secret literal in a test view shows up regardless of settings; eager Celery keeps custom headers in `request.headers`; Compose interpolates variables for inactive profiles; whitenoise's "no directory" warning in tests; admin query-count tests depended on test order (ContentType cache)
 
 ### Session 11 — 2026-12-21
 - User asked for all of Phase 7 at once: Steps 7.1–7.3 done (ADR 046–050). 747 tests; ruff, migrations and schema clean
@@ -168,7 +184,9 @@ Updated at the end of every session.
 - [x] **Phase 5 · Steps 5.1–5.5:** numbering, state machine, timeline + comments, query optimisation, analytics (501 total)
 - [x] **Phase 6 · Steps 6.1–6.6:** Celery + Redis, schedules, escalation policies, engine, notifications, beat (704 total)
 - [x] **Phase 7 · Steps 7.1–7.3:** ASGI + Channels, WS tickets, live incident events (747 total)
-- [ ] **Phase 8 · Step 8.1:** production readiness (see PLAN.md §5)
+- [x] **Phase 8 · Steps 8.1–8.6:** tests/coverage, security, Docker + Compose, CI, observability, AWS guide (788 total)
+- [ ] Push to GitHub and watch the first CI run (user's call; the workflow hasn't run on GitHub yet)
+- [ ] Deploy to AWS following docs/deploy-aws.md (needs your account; costs money)
 - [ ] Frontend F0–F4 are unblocked (F4 = live updates over the WebSocket)
 - [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)

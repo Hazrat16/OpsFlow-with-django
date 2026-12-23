@@ -75,7 +75,15 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 AUTH_USER_MODEL = "accounts.User"
 
 MIDDLEWARE = [
+    # /healthz and /readyz, before Host validation, logging and redirects
+    # (load balancer probes; apps/core/health.py).
+    "apps.core.health.HealthCheckMiddleware",
+    # Next: every log line, including the ones below, gets the request id.
+    "apps.core.middleware.RequestIDMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    # Serves collected static files (admin, API docs) from the app itself:
+    # no nginx volume to keep in sync, and it works the same on ECS.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -110,9 +118,23 @@ ASGI_APPLICATION = "config.asgi.application"  # HTTP + WebSockets (Phase 7)
 
 # Parsed from DATABASE_URL, e.g. postgres://user:pass@localhost:5432/opsflow
 DATABASES = {"default": env.db("DATABASE_URL")}
-# Reuse DB connections across requests instead of reconnecting every time.
-DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
-DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+if env.bool("DB_POOL", default=False):
+    # Production (ASGI): a psycopg connection pool. Django's persistent
+    # connections (CONN_MAX_AGE) are per thread, and under ASGI every
+    # request can run on a different thread, so they'd pile up unused. The
+    # pool lends a connection per query batch and takes it back.
+    DATABASES["default"]["CONN_MAX_AGE"] = 0  # required with the pool
+    DATABASES["default"]["OPTIONS"] = {
+        "pool": {
+            "min_size": env.int("DB_POOL_MIN", default=2),
+            "max_size": env.int("DB_POOL_MAX", default=10),
+            "timeout": 10,
+        }
+    }
+else:
+    # Dev (runserver, tests): reuse a connection across requests.
+    DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
+    DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 
 
 # Django REST Framework
@@ -150,12 +172,18 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Only views that set `throttle_scope` are throttled (login, register,
     # invitation accept: the endpoints worth brute-forcing). Counters live in
-    # the cache: per-process memory now, Redis in Phase 6.
+    # the cache (REDIS_CACHE_URL in production; see the Cache section).
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth": env("AUTH_THROTTLE_RATE", default="20/min"),
         "ws_ticket": env("WS_TICKET_THROTTLE_RATE", default="30/min"),
     },
+    # Throttles key anonymous clients by IP. DRF's default (None) takes that
+    # IP from the X-Forwarded-For header as sent, so a client could rotate a
+    # fake header and never hit the login limit. 0 = always REMOTE_ADDR; the
+    # one place that decides which proxy to believe is the ASGI server
+    # (uvicorn's FORWARDED_ALLOW_IPS), which rewrites REMOTE_ADDR (ADR 054).
+    "NUM_PROXIES": 0,
 }
 
 # JWT (Phase 4.1). Short-lived access tokens; long-lived refresh tokens that
@@ -204,6 +232,16 @@ SPECTACULAR_SETTINGS = {
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
+# Argon2 first (Django's recommendation; memory-hard, so GPU cracking is
+# expensive). The others stay so existing PBKDF2 hashes still verify; Django
+# re-hashes them with Argon2 at the user's next successful login.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
@@ -236,15 +274,48 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"  # `collectstatic` target (Phase 8)
+STATIC_ROOT = BASE_DIR / "staticfiles"  # `collectstatic` target
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        # In the image: hashed file names (app.4f2a1c.css) + gzip/brotli,
+        # served with "cache forever" headers. Needs collectstatic first, so
+        # dev and tests use the plain storage.
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        if env.bool("STATIC_MANIFEST", default=False)
+        else "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+# EMAIL_URL, e.g. smtp+tls://user:password@smtp.example.com:587
+# (URL-encode special characters in the password). With DEBUG on it defaults
+# to printing mail to the console. With DEBUG off it is required: console mail
+# in production writes invitation links (secrets) into the logs, so that needs
+# an explicit EMAIL_URL=consolemail:// (as the local Compose stack does), and
+# `check --deploy` still flags it (Django's mail.E001).
+_email = env.email_url(
+    "EMAIL_URL", default="consolemail://" if DEBUG else environ.Env.NOTSET
+)
 MAILERS = {
     "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        "BACKEND": _email["EMAIL_BACKEND"],
+        "OPTIONS": {
+            key: value
+            for key, value in {
+                "host": _email.get("EMAIL_HOST"),
+                "port": _email.get("EMAIL_PORT"),
+                "username": _email.get("EMAIL_HOST_USER"),
+                "password": _email.get("EMAIL_HOST_PASSWORD"),
+                "use_tls": _email.get("EMAIL_USE_TLS"),
+                "use_ssl": _email.get("EMAIL_USE_SSL"),
+                "timeout": 10 if _email.get("EMAIL_HOST") else None,
+            }.items()
+            if value is not None
+        },
     },
 }
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="OpsFlow <no-reply@localhost>")
@@ -272,6 +343,9 @@ CELERY_TASK_REJECT_ON_WORKER_LOST = True
 # Take one message at a time: with acks_late, a prefetched message would sit
 # in a busy worker instead of going to an idle one.
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Keep Django's LOGGING (JSON, request ids) in the worker; by default Celery
+# replaces the root logger's handlers with its own format.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 # Redis "visibility timeout": a message not acknowledged within this time is
 # delivered again. Tasks scheduled with a countdown (escalations) wait in the
 # worker unacknowledged, so this must be longer than the longest countdown.
@@ -327,3 +401,100 @@ WS_TICKET_TTL = timedelta(seconds=30)
 # sends it on a WebSocket handshake, and a page can't fake it. Defence in
 # depth: a ticket is needed anyway, and no cookie authenticates a socket.
 WS_ALLOWED_ORIGINS = env.list("WS_ALLOWED_ORIGINS", default=[FRONTEND_URL])
+
+
+# Cache. Throttle counters live here, so with several server processes it
+# must be shared (Redis), or each process counts on its own and "20/min"
+# becomes "20/min per process". Dev and tests: in-process memory.
+if CACHE_URL := env("REDIS_CACHE_URL", default=""):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": CACHE_URL,
+        }
+    }
+
+
+# Security (Phase 8.2): `manage.py check --deploy` is clean with DEBUG off.
+# OpsFlow always runs behind a TLS-terminating proxy (nginx, a load
+# balancer), which talks plain HTTP to Django and says so in a header.
+_behind_tls = not DEBUG
+# Trust X-Forwarded-Proto only because the proxy always sets it (nginx.conf
+# overwrites whatever the client sent). Without a proxy this would let a
+# client claim HTTPS.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if _behind_tls else None
+SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=_behind_tls)
+# HSTS: browsers refuse plain HTTP for this host for this long. Start
+# short; raise once HTTPS is known to work everywhere (it can't be undone
+# for browsers that have already seen it).
+SECURE_HSTS_SECONDS = env.int(
+    "SECURE_HSTS_SECONDS", default=0 if DEBUG else 60 * 60 * 24 * 30
+)
+# These two are decisions about the whole domain, not this app: every
+# subdomain must serve HTTPS before includeSubDomains, and preload is
+# effectively permanent. Off until someone owns that decision; set them in
+# the environment then. Their check warnings are silenced on purpose (ADR 053).
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False
+)
+SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
+SILENCED_SYSTEM_CHECKS = [
+    check
+    for check, enabled in [
+        ("security.W005", SECURE_HSTS_INCLUDE_SUBDOMAINS),
+        ("security.W021", SECURE_HSTS_PRELOAD),
+    ]
+    if not enabled
+]
+SESSION_COOKIE_SECURE = _behind_tls
+CSRF_COOKIE_SECURE = _behind_tls
+# Admin login over HTTPS from the API's own domain (CSRF checks the Origin).
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+# Defaults made explicit: no MIME sniffing, no framing, same-origin referrer.
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = "DENY"
+SECURE_REFERRER_POLICY = "same-origin"
+# Where the admin lives: change it in production to cut automated scanning.
+ADMIN_URL = env("ADMIN_URL", default="admin/")
+
+
+# Logging (Phase 8.5). LOG_FORMAT=json in containers (one JSON object per
+# line, with request_id); readable text in a terminal.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "apps.core.logging.RequestIDFilter"}},
+    "formatters": {
+        "json": {"()": "apps.core.logging.JsonFormatter"},
+        "text": {
+            "format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["request_id"],
+            "formatter": env("LOG_FORMAT", default="text"),
+        },
+    },
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+    "loggers": {
+        # Our access log (RequestIDMiddleware) replaces these two.
+        "django.server": {"level": "WARNING"},
+        "uvicorn.access": {"level": "WARNING"},
+        # 4xx are normal API traffic; the access log already has them.
+        "django.request": {"level": "ERROR"},
+    },
+}
+
+
+# Sentry (Phase 8.5): errors and their context, grouped, with alerts.
+if SENTRY_DSN := env("SENTRY_DSN", default=""):
+    from config.sentry import init_sentry
+
+    init_sentry(
+        dsn=SENTRY_DSN,
+        environment=env("SENTRY_ENVIRONMENT", default="production"),
+        release=env("RELEASE", default=None),
+        traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
+    )

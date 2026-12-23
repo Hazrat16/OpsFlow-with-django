@@ -3,6 +3,7 @@ name = "opsflow"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "argon2-cffi>=23",
     "celery[redis]>=5.5",
     "channels>=4.3",
     "channels-redis>=4.3",
@@ -13,14 +14,21 @@ dependencies = [
     "djangorestframework>=3.18,<3.19",
     "djangorestframework-simplejwt>=5.5.1",
     "drf-spectacular>=0.30.0",
-    "psycopg[binary]>=3.2",
+    "gunicorn>=23",
+    "psycopg[binary,pool]>=3.2",
+    "sentry-sdk[celery,django]>=2.20",
+    "uvicorn-worker>=0.3",
+    "uvicorn[standard]>=0.34",
+    "whitenoise>=6.9",
 ]
 
 [dependency-groups]
 dev = [
     "factory-boy>=3.3.3",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "pytest-django>=4.14.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.7",
 ]
 
@@ -44,3 +52,20 @@ DJANGO_SETTINGS_MODULE = "config.settings"
 testpaths = ["apps"]
 python_files = ["test_*.py", "tests.py"]
 addopts = "--strict-markers"
+filterwarnings = [
+    # whitenoise: STATIC_ROOT doesn't exist until collectstatic, which the
+    # image runs and tests don't need.
+    "ignore:No directory at:UserWarning",
+]
+
+[tool.coverage.run]
+source = ["apps", "config"]
+omit = ["*/migrations/*", "*/tests/*", "config/wsgi.py"]
+branch = true
+
+[tool.coverage.report]
+skip_covered = true
+show_missing = true
+# Phase 8.1 DoD was 90% on services and permissions; the whole codebase
+# is at 98% (branch coverage), so CI holds the line at 95.
+fail_under = 95

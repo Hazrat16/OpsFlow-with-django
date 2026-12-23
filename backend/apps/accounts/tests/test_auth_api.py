@@ -27,8 +27,8 @@ def error(response):
     return response.json()["error"]
 
 
-def login(client, email, password=DEFAULT_PASSWORD):
-    return client.post(TOKEN, {"email": email, "password": password})
+def login(client, email, password=DEFAULT_PASSWORD, **extra):
+    return client.post(TOKEN, {"email": email, "password": password}, **extra)
 
 
 def bearer(client, access: str):
@@ -258,3 +258,17 @@ def test_auth_endpoints_are_throttled(api_client, monkeypatch):
     assert response.status_code == 429
     assert error(response)["code"] == "throttled"
     assert "Retry-After" in response
+
+
+def test_a_forged_forwarded_for_header_does_not_reset_the_limit(
+    api_client, monkeypatch
+):
+    """Step 8.2: the limit follows the connection's address, not a header the
+    client wrote (the real proxy chain is resolved by uvicorn, ADR 054)."""
+    monkeypatch.setattr(ScopedRateThrottle, "THROTTLE_RATES", {"auth": "2/min"})
+    for n in range(2):
+        login(api_client, "x@example.com", "wrong", HTTP_X_FORWARDED_FOR=f"10.0.0.{n}")
+    response = login(
+        api_client, "x@example.com", "wrong", HTTP_X_FORWARDED_FOR="10.0.0.99"
+    )
+    assert response.status_code == 429

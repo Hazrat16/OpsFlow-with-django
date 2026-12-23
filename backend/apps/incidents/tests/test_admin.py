@@ -12,6 +12,10 @@ pytestmark = pytest.mark.django_db
 
 
 def _count_queries(client, url):
+    # Warm-up request first: Django caches some lookups per process (e.g.
+    # ContentType), so the first request in a process makes extra queries.
+    # Without this the count depended on which tests ran before.
+    client.get(url)
     with CaptureQueriesContext(connection) as ctx:
         assert client.get(url).status_code == 200
     return len(ctx.captured_queries)

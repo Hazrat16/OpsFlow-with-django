@@ -199,7 +199,7 @@ Lesson 1 done. Further Python is taught when it first appears in Django code.
 | 7.2 | WebSocket auth: short-lived single-use ticket from REST + org membership check on connect | WS middleware | unauthenticated / non-member / reused-ticket connections rejected |
 | 7.3 | Broadcast incident events to `org_<id>` after commit | `on_commit` + `async_to_sync(group_send)` | `WebsocketCommunicator` tests |
 
-### Phase 8 — Production readiness
+### Phase 8 — Production readiness ✅ (8.6 written, not run)
 | Step | Build | Concepts | DoD |
 |---|---|---|---|
 | 8.1 | Test hardening: coverage gaps, factories cleanup | coverage, test pyramid | coverage ≥ 90% on `services.py` / permissions |

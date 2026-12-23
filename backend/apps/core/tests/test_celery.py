@@ -15,6 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.tasks import flush_expired_tokens
 from apps.accounts.tests.factories import UserFactory
+from apps.core.request_id import get_request_id, reset_request_id, set_request_id
 from apps.escalation.models import MAX_DELAY_MINUTES
 from apps.incidents.tests.factories import IncidentFactory
 from apps.notifications.models import Notification
@@ -25,6 +26,14 @@ from apps.organizations.tasks import delete_expired_invitations, send_invitation
 from apps.organizations.tests.factories import InvitationFactory, MembershipFactory
 from config.celery import app
 
+seen_request_ids = []
+
+
+@app.task(name="tests.record_request_id")
+def record_request_id():
+    seen_request_ids.append(get_request_id())
+
+
 pytestmark = pytest.mark.django_db
 
 
@@ -33,6 +42,10 @@ class TestConfiguration:
         assert app.conf.task_acks_late is True
         assert app.conf.worker_prefetch_multiplier == 1
         assert app.conf.task_ignore_result is True
+
+    def test_worker_keeps_django_logging(self):
+        # JSON lines with request ids, not Celery's own format (Step 8.5)
+        assert app.conf.worker_hijack_root_logger is False
 
     def test_visibility_timeout_outlasts_the_longest_escalation_delay(self):
         timeout = app.conf.broker_transport_options["visibility_timeout"]
@@ -152,3 +165,19 @@ def test_task_runs_in_a_real_worker(real_worker):
         time.sleep(0.05)
     assert len(mail.outbox) == 1
     assert "real-worker-token" in mail.outbox[0].body
+
+
+@pytest.mark.django_db(transaction=True)
+def test_request_id_crosses_the_broker(real_worker):
+    """Step 8.5: the id of the HTTP request that queued a task shows up in
+    the worker's logs, through a message header."""
+    seen_request_ids.clear()
+    token = set_request_id("req-through-redis")
+    try:
+        record_request_id.delay()
+    finally:
+        reset_request_id(token)
+    deadline = time.monotonic() + 10
+    while not seen_request_ids and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert seen_request_ids == ["req-through-redis"]

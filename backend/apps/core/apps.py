@@ -6,3 +6,6 @@ class CoreConfig(AppConfig):
     exception handling). Holds no tables of its own."""
 
     name = "apps.core"
+
+    def ready(self):
+        from apps.core import checks  # noqa: F401 - registers the checks
