@@ -226,6 +226,10 @@ when its backend phase is done.
 | F4 | Phase 7 | Live updates over WebSocket: incident list and timeline update without reloading |
 | F5 | Phase 8 | Frontend CI (lint, typecheck, Playwright smoke test), deployment |
 
+**Status (2026-12-23): F0–F5 done** (ADRs F-001 to F-008 in PROGRESS.md). The
+BFF plan below was built as written; CORS was never needed, because the
+WebSocket has its own Origin allow-list (ADR 048) and needs no CORS.
+
 ### Decisions that affect the backend
 - **Where the browser keeps tokens (decided in Phase 4.1).** JWTs in `localStorage`
   can be stolen by any XSS. Plan: Next.js acts as a backend-for-frontend (BFF).

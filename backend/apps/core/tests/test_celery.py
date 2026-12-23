@@ -1,6 +1,7 @@
 """Steps 6.1 + 6.6: Celery wiring, the beat schedule, housekeeping tasks,
 and one test against a real worker and a real Redis broker."""
 
+import os
 import time
 from datetime import timedelta
 
@@ -144,10 +145,12 @@ def redis_is_up() -> bool:
 def real_worker():
     """A worker thread consuming from Redis, as in production, but on a
     test-only queue so it never takes (or leaves) messages for a dev worker
-    on the same Redis."""
+    on the same Redis. One queue per xdist process: with a shared queue, two
+    of these tests running in parallel took each other's tasks, and the email
+    landed in the other process's outbox (a flaky failure)."""
     if not redis_is_up():
         pytest.skip("Redis isn't running (docker compose up -d redis)")
-    queue = "opsflow-test"
+    queue = f"opsflow-test-{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
     app.conf.update(task_always_eager=False, task_default_queue=queue)
     try:
         with start_worker(app, queues=[queue], perform_ping_check=False, pool="solo"):

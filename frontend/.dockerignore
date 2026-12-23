@@ -1,0 +1,13 @@
+# Only what `next build` needs goes into the build context.
+node_modules
+.next
+.env*
+!.env.example
+test-results
+playwright-report
+coverage
+e2e
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

@@ -2,9 +2,9 @@
 #   docker compose up -d                  db + redis only; Django, Celery and
 #                                         Next.js run on the host (development)
 #   docker compose --profile app up -d --build
-#                                         the whole backend in containers, built
+#                                         the whole stack in containers, built
 #                                         like production: nginx on
-#                                         http://localhost:8080 (Step 8.3)
+#                                         http://localhost:8080 (Step 8.3, F5)
 name: opsflow
 
 # Shared by every container built from backend/Dockerfile.
@@ -24,12 +24,15 @@ x-app: &app
   security_opt: ["no-new-privileges:true"]
   environment: &app-env
     SECRET_KEY: ${DJANGO_SECRET_KEY:-}  # empty: Django refuses to start
-    ALLOWED_HOSTS: localhost,127.0.0.1
+    # web: the Next.js container calls Django directly at http://web:8000.
+    ALLOWED_HOSTS: localhost,127.0.0.1,web
     DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
     CELERY_BROKER_URL: redis://redis:6379/0
     CHANNEL_LAYER_URL: redis://redis:6379/1
     REDIS_CACHE_URL: redis://redis:6379/2
-    FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    # The browser-facing origin: nginx serves the Next.js app and /ws/ there.
+    FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+    WS_ALLOWED_ORIGINS: ${FRONTEND_URL:-http://localhost:8080}
     # Plain HTTP on localhost: no redirect to https. In AWS the load balancer
     # terminates TLS and this stays at its default (on).
     SECURE_SSL_REDIRECT: "false"
@@ -116,12 +119,33 @@ services:
     <<: *app
     command: ["celery", "-A", "config", "beat", "--loglevel", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
 
+  # The Next.js server (F5). Holds no secrets: it reads the user's JWTs from
+  # their cookies and calls Django on the internal network.
+  frontend:
+    build: ./frontend
+    image: opsflow-frontend:local
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      web: {condition: service_healthy}
+    environment:
+      API_URL: http://web:8000
+      # The public origin of /ws/: browsers connect there, through nginx.
+      WS_PUBLIC_URL: ${WS_PUBLIC_URL:-ws://localhost:8080}
+      # Only nginx reaches this container, so its X-Forwarded-For is true.
+      TRUST_PROXY: "true"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   nginx:
     image: nginxinc/nginx-unprivileged:1.29-alpine
     profiles: ["app"]
     restart: unless-stopped
     depends_on:
       web: {condition: service_healthy}
+      frontend: {condition: service_healthy}
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:8080"
     volumes:

@@ -1,11 +1,11 @@
 # Deploying OpsFlow to AWS
 
-Step 8.6. This guide has **not been run**: it needs an AWS account, it costs
+Step 8.6 (backend) and F5 (frontend). This guide has **not been run**: it needs an AWS account, it costs
 money from the first hour, and it puts a public URL on the internet. It
 describes the target setup and the order to build it in. Every command is a
 template: replace `<…>` before running anything.
 
-Target (ADR 058): **ECS Fargate** runs the same image as `docker compose
+Target (ADR 058, F-008): **ECS Fargate** runs the same images as `docker compose
 --profile app`, **RDS** runs Postgres, **ElastiCache** runs Redis, an
 **Application Load Balancer** terminates TLS, and **Secrets Manager** holds
 the secrets. Nginx is not used on AWS; the ALB does its job.
@@ -13,12 +13,13 @@ the secrets. Nginx is not used on AWS; the ALB does its job.
 ```
                  Internet
                     │ HTTPS :443 (ACM certificate)   HTTP :80 → 301 to HTTPS
-          ┌─────────▼──────────┐
-          │ ALB (public subnets)│  idle timeout 3600 s (WebSockets)
-          └─────────┬──────────┘
-                    │ HTTP :8000, X-Forwarded-For / -Proto set by the ALB
+          ┌─────────▼──────────┐   app.<domain> → frontend
+          │ ALB (public subnets)│   api.<domain> → web (REST, /ws/, admin)
+          └─────────┬──────────┘   idle timeout 3600 s (WebSockets)
+                    │ HTTP, X-Forwarded-For / -Proto set by the ALB
    ┌────────────────▼─────────────────┐   private subnets, 2 AZs
-   │ ECS service "web"   (2+ tasks)   │  gunicorn + uvicorn workers
+   │ ECS service "frontend" (2+ tasks)│  Next.js :3000 ──┐ server to server,
+   │ ECS service "web"   (2+ tasks)   │  ◄──────────────┘ http://web.opsflow.internal:8000
    │ ECS service "worker" (1+ tasks)  │  celery worker
    │ ECS service "beat"  (exactly 1)  │  celery beat
    │ one-off task "migrate"           │  before every deploy
@@ -166,7 +167,53 @@ Per service:
   60 s closes quiet sockets; the client then reconnects with a new ticket.
 - Route 53: an alias record `api.<your-domain>` → the ALB.
 
-## 7. Deploying a version
+## 7. Frontend
+
+The Next.js server (`frontend/Dockerfile`) is a separate ECS service behind
+the same ALB. It holds **no secrets**: the user's JWTs live in their httpOnly
+cookies, and the server only forwards them to Django (F-001).
+
+```bash
+aws ecr create-repository --repository-name opsflow-frontend --image-scanning-configuration scanOnPush=true
+docker build -t <account>.dkr.ecr.<region>.amazonaws.com/opsflow-frontend:$TAG ./frontend
+docker push <account>.dkr.ecr.<region>.amazonaws.com/opsflow-frontend:$TAG
+```
+
+Task definition: the same hardening as section 5 (read-only root
+filesystem, `/tmp` volume; the image runs as uid 10001), 0.25 vCPU / 0.5 GB,
+2 tasks, health check
+`["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]`.
+
+| Variable | Value | Why |
+|---|---|---|
+| `API_URL` | `http://web.opsflow.internal:8000` | Django, reached inside the VPC (ECS Service Connect or Cloud Map). Calling `https://api.<your-domain>` would leave through the NAT gateway and back in |
+| `WS_PUBLIC_URL` | `wss://api.<your-domain>` | Where browsers open the live-updates socket; also goes into the CSP's `connect-src` |
+| `TRUST_PROXY` | `true` | The ALB appends the client's address to X-Forwarded-For; the last entry is passed to Django, so login throttling is per user, not per frontend task (F-005) |
+
+Changes on the Django side:
+- add `web.opsflow.internal` to `ALLOWED_HOSTS` (the Host of the frontend's
+  calls).
+- `FORWARDED_ALLOW_IPS` is already the VPC CIDR, which includes the frontend
+  tasks, so Django believes the client IP they forward.
+- `FRONTEND_URL` and `WS_ALLOWED_ORIGINS` are `https://app.<your-domain>`
+  (section 5).
+- The web security group must accept port 8000 from the frontend's security
+  group as well as from the ALB's.
+
+Load balancer: a second target group (IP targets, port 3000, health check
+`/healthz`), an ACM certificate covering `app.<your-domain>`, and a listener
+rule on the host header `app.<your-domain>` → this target group. Turn on
+**stickiness** (load balancer cookie, 1 hour) for this target group: token
+refreshes are de-duplicated per process (F-003). Without stickiness, two
+tabs refreshing at the same moment could reach two different tasks, and the
+second refresh would present a refresh token Django has already rotated, so
+the user would be signed out. Route 53: alias `app.<your-domain>` → the ALB.
+
+The ALB keeps the browser's Host header, so Next.js's Server Action check
+(Host must match Origin) passes. Behind any other proxy, forward the Host
+header with its port (the Compose nginx uses `$http_host`, F-008).
+
+## 8. Deploying a version
 
 ```bash
 # 1. build and push the image (section 4), then register new task definition
@@ -179,7 +226,7 @@ aws ecs run-task --cluster opsflow --launch-type FARGATE \
 aws ecs wait tasks-stopped --cluster opsflow --tasks <task-arn>   # then check exit code 0
 
 # 3. roll the services
-for s in web worker beat; do
+for s in web worker beat frontend; do
   aws ecs update-service --cluster opsflow --service $s --task-definition opsflow-$s:<rev>
 done
 ```
@@ -194,7 +241,7 @@ Exec (Exec needs a writable root filesystem):
 `DJANGO_SUPERUSER_PASSWORD` injected from a temporary secret. Delete that
 secret afterwards.
 
-## 8. Operating it
+## 9. Operating it
 
 - **Logs.** CloudWatch Logs Insights. One request across nginx/ALB, web and
   worker:
@@ -220,7 +267,7 @@ secret afterwards.
     tasks × workers × 10 stays under RDS `max_connections`.
   - `worker`: scale on CPU, or on queue length with a custom metric.
 
-## 9. Before you call it production
+## 10. Before you call it production
 
 - [ ] `manage.py check --deploy --fail-level WARNING` passes with the real
       environment (CI runs it with stand-in values)
@@ -229,13 +276,15 @@ secret afterwards.
       invitation emails go to spam)
 - [ ] RDS backups restored once into a scratch instance (an untested backup
       is not a backup)
-- [ ] the frontend (F5) deployed at `FRONTEND_URL`; it calls this API
+- [ ] the frontend (section 7) deployed at `FRONTEND_URL`; it calls this API
       server-side, so no CORS setup is needed (ADR 053)
+- [ ] sign in at `https://app.<your-domain>`, open an incident in two tabs and
+      see the second update live (WebSocket through the ALB)
 
-## 10. Tearing it down
+## 11. Tearing it down
 
 Costs keep running until these are deleted:
-- ECS services (set the count to 0, then delete)
+- ECS services, frontend included (set the count to 0, then delete)
 - ALB
 - NAT gateway (it bills by the hour even when idle)
 - RDS: a final snapshot is kept unless you skip it

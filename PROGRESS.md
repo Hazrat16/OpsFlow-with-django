@@ -16,6 +16,7 @@ Updated at the end of every session.
 | 6 | Redis, Celery, background jobs, escalation | ✅ Done (2026-12-21) |
 | 7 | Channels + WebSockets | ✅ Done (2026-12-21) |
 | 8 | Testing, security, Docker, CI/CD, monitoring, AWS | ✅ Done (2026-12-21). 8.4 not pushed; 8.6 is a guide, not run (needs your AWS account) |
+| F0–F5 | Frontend: scaffold + typed client, auth, incidents/services/analytics, schedules/policies/inbox, live updates, CI + image | ✅ Done (2026-12-23). CI not run on GitHub yet; AWS part is in the guide, not deployed |
 
 ## Architectural decisions (ADR log)
 
@@ -80,7 +81,43 @@ Updated at the end of every session.
 | 057 | 2026-12-21 | CI (GitHub Actions): lint · test (Postgres 18 + Redis 8 services; migrations check, schema validation, tests with coverage, `check --deploy` with production values) · image (build, non-root check, `manage.py check` in the container). Token is read-only; nothing is pushed. Validated locally with actionlint; not run on GitHub yet | Each job fails for one reason. Actions are on major tags; pinning to commit SHAs is the stricter next step |
 | 058 | 2026-12-21 | AWS target: ECS Fargate (web, worker, beat, migrate task) + RDS Postgres + ElastiCache (TLS, no cluster mode) + ALB (ACM, idle timeout 3600 s for sockets, `/readyz` health check) + Secrets Manager. Written as [docs/deploy-aws.md](docs/deploy-aws.md), **not deployed** | Same image and env as Compose; no servers to patch. Deploying needs the user's account and money, and makes a public URL |
 
+### Frontend ADRs
+
+| # | Date | Decision | Reason |
+|---|------|----------|--------|
+| F-001 | 2026-12-23 | **BFF.** Login/register are Server Actions that put the access and refresh JWTs in **httpOnly** cookies (`SameSite=Lax`, `Secure` in production, expiring with the JWT). Server Components read through a server-only data layer (`api()` + `read()`: 401 → /login, 404 → not-found); Server Actions write through `write()`, which turns Django's error envelope into form errors. Role checks in the UI only hide controls; Django authorizes everything | Browser JavaScript never holds a token, so an XSS can't steal one. Django stays a plain bearer-token API. One error shape (ADR 038) maps straight onto form fields |
+| F-002 | 2026-12-23 | `cacheComponents` and partial prefetching **off**; every org page renders per request (`cache: "no-store"`) | Every page is per-user, live data behind auth. Caching it would risk showing one user's data to another, for no gain |
+| F-003 | 2026-12-23 | Token refresh in `proxy.ts`, before rendering: when the access token has < 30 s left, refresh once; concurrent refreshes with the same refresh token share one call, and the result is kept 30 s. New tokens go to the browser (Set-Cookie) **and** to this render (`request.cookies.set`). Django unreachable → keep the cookies; refresh rejected → delete them | Refresh tokens rotate and the old one is blacklisted, so two parallel refreshes would sign the user out. Dedupe is per process: on AWS the frontend target group uses sticky sessions. A Django outage shouldn't log everyone out |
+| F-004 | 2026-12-23 | CSP with a fresh **nonce** per request (`script-src 'self' 'nonce-…' 'strict-dynamic'`, `connect-src` = self + the WebSocket origin, `frame-ancestors 'none'`, `object-src 'none'`); `style-src 'unsafe-inline'` (React style attributes). Plus nosniff, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, Permissions-Policy, no `X-Powered-By` | Scripts run only if this server put them on the page. Inline styles can't run code |
+| F-005 | 2026-12-23 | The Next.js server forwards the **client IP** (last X-Forwarded-For entry, only with `TRUST_PROXY=true`) and a validated `X-Request-ID` on every Django call, including token refresh | All Django calls come from the Next.js server: without this, every user shared one login-throttle bucket (20 failures anywhere locked out everyone). Only the last entry was written by our proxy |
+| F-006 | 2026-12-23 | openapi-fetch gets a custom `fetch` (`unwrapRequest`) that hands Next.js a URL + options with the body already read. **E2E runs against the production (standalone) build** in CI | In production builds, Next.js's patched `fetch` rebuilt the `Request` from its body stream and every POST reached Django empty. Dev mode was fine, so the e2e suite (run against `next dev`) didn't see it; found by running it through the container stack |
+| F-007 | 2026-12-23 | Live updates: a Server Action gets a WS ticket (ADR 047); the browser connects to `WS_PUBLIC_URL`; each `incident.event` triggers a debounced `router.refresh()` (server re-render, no client cache to patch). Close 4403 → back to /orgs; other closes → reconnect with exponential backoff + jitter, then refresh once to catch up | One source of truth: the server render. Refresh after reconnect covers events missed while offline. Jitter stops every tab reconnecting at once after a deploy |
+| F-008 | 2026-12-23 | Deployment: standalone Next.js image (multi-stage, non-root uid 10001, read-only fs, no secrets, config read at run time). One origin behind nginx locally (`/` → Next.js; `/api/` `/ws/` `/static/` `/admin/` `/readyz` → Django); on AWS, host-based ALB rules (`app.` / `api.`). Next.js calls Django **directly** on the internal network. nginx passes `Host: $http_host` | Same image in every environment. Direct calls skip a hop and the NAT. `$host` drops the port, and Next.js then rejected every Server Action (Host ≠ Origin): found by the e2e run through nginx |
+
 ## Session log
+
+### Session 13 — 2026-12-23
+- User asked for the whole frontend track at once: F0–F5 (ADRs F-001 to F-008)
+- New: `frontend/` (Next.js 16, React 19, Tailwind 4, TypeScript), with types generated from Django's schema and a typed client
+  - auth: login, register, logout; accepting an invitation; org switcher; route protection; token refresh
+  - pages: incidents (filters, pagination, detail with timeline and actions), services, members, analytics (column chart, bar lists, table view), schedules (on call now, overrides), escalation policy editor, inbox
+  - live updates over the WebSocket; CSP; client IP forwarding
+  - delivery: Dockerfile, Compose service, nginx routing, CI jobs (frontend, e2e, frontend image), AWS guide section
+- Tests: 44 unit (Vitest) and 6 browser tests (Playwright), each run three ways: `next dev`, the standalone production build, and the full container stack through nginx. CI checked with actionlint and the e2e job run locally; nothing pushed
+- Mutation check: removing `router.refresh()` from the live connection failed the live e2e test
+- **Bugs found:**
+  - every POST from a production build reached Django with an empty body (F-006)
+  - nginx's `$host` broke every Server Action (F-008)
+  - all users shared one login throttle bucket (F-005)
+  - the proxy cleared the user's cookies when Django was merely unreachable (F-003)
+  - `/readyz` was no longer reachable through nginx once `/` went to Next.js
+  - backend (an older bug): the two real-worker Celery tests shared one Redis queue, so under `-n auto` they could take each other's tasks (1 failure in 3 runs). Fixed with one queue per xdist process; then 4 green runs in a row
+- Smaller findings:
+  - Next 16 renamed middleware to `proxy.ts`
+  - `PageProps` / `LayoutProps` types need `next typegen`, now part of `npm run typecheck`
+  - time-zone lists and the browser's time zone cause hydration mismatches, so the server passes the list and the browser's zone is set after mount
+  - `next start` doesn't support standalone output, so `npm start` runs `server.js`
+  - Playwright locators must be scoped to `main`, because Next's route announcer is also an alert
 
 ### Session 12 — 2026-12-21
 - User asked for all of Phase 8 at once: Steps 8.1–8.6 (ADR 051–058). 788 tests in ~15 s (`-n auto`), coverage 98% (fails under 95%); ruff, migrations, schema and `check --deploy` clean
@@ -187,8 +224,8 @@ Updated at the end of every session.
 - [x] **Phase 8 · Steps 8.1–8.6:** tests/coverage, security, Docker + Compose, CI, observability, AWS guide (788 total)
 - [ ] Push to GitHub and watch the first CI run (user's call; the workflow hasn't run on GitHub yet)
 - [ ] Deploy to AWS following docs/deploy-aws.md (needs your account; costs money)
-- [ ] Frontend F0–F4 are unblocked (F4 = live updates over the WebSocket)
-- [ ] Frontend F0 is unblocked (needs the 3.5 schema): Next.js scaffold + types from `/api/schema/`
+- [x] **Frontend F0–F5:** scaffold, auth, incidents/services/analytics, schedules/policies/inbox, live updates, CI + image (44 unit + 6 e2e)
+- [ ] First GitHub run of the frontend, e2e and frontend-image CI jobs (with the push above)
 - [x] Phase 2 · Step 2.5: admin for every model, with query-count tests (done alongside 2.2–2.4)
 - [ ] **Phase 2 · Step 2.6 (user writes it):** solve `backend/exercises/orm_queries.py` (12 functions, 15 tests: filters, Q/F, aggregation, N+1). Includes the "orgs Alice owns" exercise. Then Claude reviews
 - [ ] Phase 2 · Steps 2.2–2.6: see PLAN.md §5

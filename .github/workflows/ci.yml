@@ -1,5 +1,6 @@
-# Step 8.4: every push and pull request is linted, tested against real
-# Postgres and Redis, and the production image is built.
+# Step 8.4 / F5: every push and pull request is linted, tested against real
+# Postgres and Redis, and the production images are built. The frontend is
+# also tested end to end: a browser against Django + the production build.
 name: CI
 
 on:
@@ -109,3 +110,124 @@ jobs:
           docker run --rm -e SECRET_KEY=x -e EMAIL_URL=consolemail:// \
             -e DATABASE_URL=sqlite:////tmp/db.sqlite3 \
             opsflow-backend:ci python manage.py check
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      # The TypeScript types come from Django's OpenAPI schema. A serializer
+      # change without `npm run api:schema` fails here, not in production.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.16"
+          enable-cache: true
+      - name: API types match the backend's schema
+        env:
+          SECRET_KEY: ci-only-not-a-secret
+          DEBUG: "True"
+          ALLOWED_HOSTS: localhost
+          DATABASE_URL: sqlite:////tmp/unused.db
+        run: |
+          npm run api:schema
+          git diff --exit-code -- src/lib/api/
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: opsflow
+          POSTGRES_USER: opsflow
+          POSTGRES_PASSWORD: opsflow-ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U opsflow -d opsflow"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # Django (runserver, started by Playwright). Throwaway values.
+      DEBUG: "True"
+      SECRET_KEY: ci-only-not-a-secret
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_URL: postgres://opsflow:opsflow-ci@localhost:5432/opsflow
+      # Every test registers and logs in from the same IP.
+      AUTH_THROTTLE_RATE: 1000/min
+      WS_TICKET_THROTTLE_RATE: 1000/min
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.16"
+          enable-cache: true
+      - name: Backend dependencies and database
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run python manage.py migrate --noinput
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npx playwright test
+
+      - name: Keep the report (traces of failed tests)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7
+
+  frontend-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the frontend image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          push: false
+          load: true
+          tags: opsflow-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+      - name: The image runs as non-root and answers /healthz
+        working-directory: .
+        run: |
+          test "$(docker run --rm --entrypoint id opsflow-frontend:ci -u)" = "10001"
+          docker run -d --name fe -p 127.0.0.1:3000:3000 opsflow-frontend:ci
+          for _ in $(seq 20); do curl -fsS http://127.0.0.1:3000/healthz && exit 0; sleep 1; done
+          docker logs fe
+          exit 1
